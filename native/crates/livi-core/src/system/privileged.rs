@@ -144,7 +144,7 @@ impl Privileged {
                     .args(&args)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
-                    .stderr(Stdio::null())
+                    .stderr(Stdio::inherit())
                     .kill_on_drop(true)
                     .status();
                 matches!(tokio::time::timeout(INSTALL_TIMEOUT, run).await, Ok(Ok(s)) if s.success())

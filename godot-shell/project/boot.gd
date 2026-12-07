@@ -45,6 +45,27 @@ func _ready() -> void:
 	if NavRail.wanted():
 		NavRail.attach(shell, func(page): _open(shell, page))
 	_restore_page(shell, page)
+	_serve_capture()
+
+
+## `livi-shell-capture` (packaging/) touches $XDG_RUNTIME_DIR/capture; the next frame is saved
+## beside it as capture.png and the request removed. A kiosk has no other way to see the screen:
+## the DRM scanout is not the console's framebuffer.
+func _serve_capture() -> void:
+	var dir := OS.get_environment("XDG_RUNTIME_DIR")
+	if dir == "":
+		return
+	var t := Timer.new()
+	t.wait_time = 0.5
+	t.timeout.connect(func():
+		if not FileAccess.file_exists(dir + "/capture"):
+			return
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(dir + "/capture.png.tmp")
+		DirAccess.rename_absolute(dir + "/capture.png.tmp", dir + "/capture.png")
+		DirAccess.remove_absolute(dir + "/capture"))
+	add_child(t)
+	t.start()
 
 
 ## Not sooner: a compile on another thread slows home's build (in the VM 25 -> 80 ms).

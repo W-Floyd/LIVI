@@ -54,6 +54,7 @@ _livi_fast=
 source="
 	livi-$_livi_commit.tar.gz
 	livi-shell.sh
+	livi-shell-capture.sh
 	livi-shell.conf
 	livi-shell.service
 	livi-shell-core.service
@@ -128,6 +129,7 @@ package() {
 	install -Dm755 "$_r"/liblivi_godot_shell.so "$_d"/project/bin/linux-arm32/liblivi_godot_shell.so
 	install -Dm755 "$_r"/livi-shell-test-client "$_d"/livi-shell-test-client
 	install -Dm755 "$srcdir"/livi-shell.sh "$pkgdir"/usr/bin/livi-shell
+	install -Dm755 "$srcdir"/livi-shell-capture.sh "$pkgdir"/usr/bin/livi-shell-capture
 	install -Dm644 "$srcdir"/livi-shell.conf "$pkgdir"/etc/livi-shell.conf
 	install -Dm644 "$builddir"/../LICENSE -t "$pkgdir"/usr/share/licenses/$pkgname/
 }

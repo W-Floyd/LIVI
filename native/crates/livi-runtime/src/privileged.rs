@@ -112,6 +112,10 @@ pub fn install_kiosk_unit(unit_src: &str) -> Result<(), String> {
 fn install_own_copy(path: &str) -> Result<(), String> {
     require_root()?;
     let me = std::env::current_exe().map_err(|e| format!("own binary: {e}"))?;
+    // Already the same binary (a read-only /usr/local can link to it): nothing to copy.
+    if matches!((std::fs::read(&me), std::fs::read(path)), (Ok(a), Ok(b)) if a == b) {
+        return Ok(());
+    }
     let staged = format!("{path}.livi-tmp");
     if let Some(dir) = std::path::Path::new(path).parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;

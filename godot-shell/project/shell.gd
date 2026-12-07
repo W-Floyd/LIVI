@@ -1385,6 +1385,11 @@ func _fit() -> void:
 	# In rows, the battery's type smaller before Precondition's words are cut.
 	if not dashboard and not panel.row_fits():
 		_stat.compact = true
+		# Still short of width (the phone's slot open): Precondition's words are what is cut, so
+		# the icon and its chip, as in the band.
+		if not panel.row_fits():
+			_precondition.compact = true
+			_precondition.icon_only = true
 	panel.below = 0.0
 	if panel.side_by_side:
 		_fit_side_by_side(panel, fits, inside)

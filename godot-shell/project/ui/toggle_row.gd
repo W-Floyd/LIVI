@@ -33,6 +33,9 @@ var compact := false:
 			if _label:
 				_style()
 var short_label := ""
+## The widest text the label takes (a row whose words change with its state): the width the layout
+## reserves, so the cards beside it do not change size when the state does.
+var reserve_label := ""
 ## Compact, the icon alone (and the trailing control): the state is the fill.
 var icon_only := false:
 	set(v):
@@ -156,7 +159,12 @@ func compact_width(with_label := true) -> float:
 	var w := 0.0
 	if with_label:
 		var f: Font = _label.get_theme_font("font")
-		w = f.get_string_size(short_label if short_label != "" else label, HORIZONTAL_ALIGNMENT_LEFT, -1, _label.get_theme_font_size("font_size")).x + ThemeManager.px.gap * 0.8
+		var words := short_label if short_label != "" else label
+		var size := _label.get_theme_font_size("font_size")
+		w = f.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+		if reserve_label != "":
+			w = maxf(w, f.get_string_size(reserve_label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x)
+		w += ThemeManager.px.gap * 0.8
 	var m := roundf(ThemeManager.px.gap * 1.2)
 	w += _icon.get_combined_minimum_size().x + m * 2.0
 	if trailing and trailing.visible:

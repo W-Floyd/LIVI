@@ -232,6 +232,7 @@ func _ready() -> void:
 	add_child(_veil)
 	move_child(_veil, _projection.get_index() + 1)
 	_precondition.icon_name = "therm"
+	_precondition.reserve_label = "Precondition"
 	_precondition.pressed.connect(_on_precondition)
 	var auto := AutoChip.new("Auto")
 	auto.name = "Auto"

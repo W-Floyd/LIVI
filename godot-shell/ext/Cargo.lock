@@ -754,6 +754,10 @@ name = "livi-base"
 version = "10.5.0"
 
 [[package]]
+name = "livi-cfg"
+version = "10.5.0"
+
+[[package]]
 name = "livi-core-client"
 version = "10.5.0"
 dependencies = [
@@ -833,6 +837,7 @@ dependencies = [
  "gstreamer-base",
  "gstreamer-video",
  "libc 1.0.0-alpha.5",
+ "livi-cfg",
  "livi-output-proto",
  "livi-video",
 ]
@@ -842,6 +847,7 @@ name = "livi-video-view"
 version = "10.5.0"
 dependencies = [
  "cc",
+ "livi-cfg",
  "livi-output-proto",
  "livi-video-player",
  "pkg-config",

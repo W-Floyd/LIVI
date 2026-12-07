@@ -567,6 +567,8 @@ func open_page(page: String) -> String:
 	# The live page keeps the status bar unless its pack draws its own title bar.
 	$Page.visible = home or page == "apps" or page == "media" or (live and not own_bar)
 	_body.visible = home
+	# The handle is the slot's: the live page keeps the Page node, and the handle with it.
+	_handle.visible = home and _slot_present
 	_show_charge()
 	_update_source()
 	if home and _cards_due:
@@ -863,7 +865,7 @@ func _update_split() -> void:
 	var present := phone or nav_app() != ""
 	if present != _slot_present:
 		_slot_present = present
-		_handle.visible = present
+		_handle.visible = present and _page_name == "home"
 		_resplit()
 		_place_handle.call_deferred()
 	if phone != _phone_present:

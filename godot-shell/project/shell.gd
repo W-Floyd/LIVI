@@ -7,6 +7,9 @@ extends Control
 @onready var _body: HBoxContainer = $Page/Body
 @onready var _slot: Control = $Page/Body/Slot
 @onready var _projection: ProjectionView = $Projection
+## The theme's background over the picture, under the panel's cards: the phone draws only in
+## its slot, and the frosted or glass cards would blur the black left of it.
+var _veil := ColorRect.new()
 @onready var _side: MarginContainer = $Page/Body/Side
 @onready var _handle: PhoneHandle = $Page/PhoneHandle
 @onready var _source: SourceToggle = $Page/Source
@@ -224,6 +227,10 @@ func _ready() -> void:
 	_stat.hero = false
 	_projection.visible = false
 	_projection.visibility_changed.connect(_pace_windows)
+	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_veil.visible = false
+	add_child(_veil)
+	move_child(_veil, _projection.get_index() + 1)
 	_precondition.icon_name = "therm"
 	_precondition.pressed.connect(_on_precondition)
 	var auto := AutoChip.new("Auto")
@@ -819,6 +826,11 @@ func _place_projection(ask := true) -> void:
 		# rail too; the shell's own rect would scale it into the rest. The navigation app keeps the
 		# slot: its own controls would be under the cards.
 		r = Rect2(get_viewport_rect().position - global_position, get_viewport_rect().size)
+	var side := _side.get_global_rect()
+	_veil.visible = not _app_page and ThemeManager.floating() and not _slot_nav() and _page_name == "home" and _projection.visible and _split < 1.0
+	_veil.color = ThemeManager.c.bg
+	_veil.position = side.position - global_position
+	_veil.size = side.size
 	_projection.position = r.position
 	_projection.size = r.size
 	# The picture follows the slot every frame; the phone, or the navigation app, is asked for

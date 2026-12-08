@@ -3,15 +3,17 @@
 # The LIVI Godot shell for the Mobis G5W head unit: the GDExtension (Rust, gdext, smithay), the
 # Godot project imported, a launcher, and the units that start livi-core and the shell.
 #
-# The engine is Alpine's godot (testing): 4.7.2 for armv7 musl with Wayland and OpenGL ES 3
-# compiled in. The editor build, not godot-templates: Alpine's templates are built without
-# path overrides, so they take no --path or --main-pack, only a .pck named after the executable
-# with the extension beside it (see packaging/README.md). The shell is a Wayland client of cage
-# and a compositor itself, for livi-output's video. No Vulkan is needed (compatibility renderer).
+# The engine is Alpine's godot-templates (testing): 4.7.2 for armv7 musl with Wayland and OpenGL
+# ES 3 compiled in. Its release template takes no --path or --main-pack, only a .pck named after
+# the executable with the extension beside it, so the template is copied here as livi-shell next
+# to livi-shell.pck (scripts/export-release.sh; see packaging/README.md). The editor build is
+# not installed: about 57 MB less than it. The shell is a Wayland client of cage and a
+# compositor itself, for livi-output's video. No Vulkan is needed (compatibility renderer).
 #
 # Cross-compiled with Alpine's Rust (pmb:cross-native2) for the reasons in livi-core's APKBUILD;
-# the project is imported in the native chroot with Alpine's aarch64 godot editor (the .godot/
-# cache is architecture-independent) because the template has no editor to do it on the unit.
+# the pack is exported in the native chroot with Alpine's aarch64 godot editor (the imported
+# cache is architecture-independent). The editor cannot load the armv7 extension, so scripts go
+# in as text, not tokens: those would be compiled with the extension's classes missing.
 #
 # The source is a tarball of a commit of this repository, made and pinned by
 # packaging/scripts/make-source.sh (git archive); the pin and checksums are filled in at build
@@ -25,7 +27,6 @@ arch="armv7"
 license="GPL-3.0-or-later"
 depends="
 	cage
-	godot
 	livi-core
 	mesa-dri-gallium
 	mesa-egl
@@ -36,7 +37,7 @@ depends="
 	"
 # clang-libclang, cmd:cargo, rust-stdlib: see livi-core's APKBUILD.
 makedepends_build="cmd:cargo clang-libclang godot"
-makedepends_host="libxkbcommon-dev rust-stdlib"
+makedepends_host="godot-templates libxkbcommon-dev rust-stdlib"
 subpackages="
 	$pkgname-openrc:openrc
 	$pkgname-systemd:systemd
@@ -109,24 +110,27 @@ build() {
 	cd ext
 	cargo build --release --locked --target $_target
 
-	# The imported project. Scripts that name the extension's classes report parse errors here
-	# (the editor is aarch64, the extension armv7): the import still writes its cache.
+	# The pack, with the template (armv7, from the host sysroot) and the extension beside it.
+	# Scripts that name the extension's classes report parse errors here (the editor is
+	# aarch64, the extension armv7): the import still writes its cache.
 	cd ..
-	rm -rf "$srcdir"/project
-	mkdir "$srcdir"/project
-	tar -C project --exclude=./bin --exclude=./.godot -cf - . | tar -C "$srcdir"/project -xf -
-	godot --headless --path "$srcdir"/project --import >/dev/null 2>&1 || true
-	[ -d "$srcdir"/project/.godot/imported ] || die "godot --import wrote no cache"
-	rm -rf "$srcdir"/project/.godot/shader_cache "$srcdir"/project/.godot/editor
+	mkdir -p packaging/out/armv7
+	cp "$CARGO_TARGET_DIR"/$_target/release/liblivi_godot_shell.so packaging/out/armv7/
+	TEMPLATE="$CBUILDROOT"/usr/bin/godot-template-release \
+		scripts/export-release.sh --arch arm32 --scripts text "$srcdir"/rel >/dev/null ||
+		die "export-release.sh failed"
+	[ -f "$srcdir"/rel/livi-shell.pck ] && [ -x "$srcdir"/rel/livi-shell ] || die "no pack or template"
 }
 
 package() {
 	_r="$CARGO_TARGET_DIR"/$_target/release
 	_d="$pkgdir"/usr/lib/livi-shell
 	mkdir -p "$_d"
-	cp -r "$srcdir"/project "$_d"/project
-	# Where project/livi_shell.gdextension looks for linux.arm32
-	install -Dm755 "$_r"/liblivi_godot_shell.so "$_d"/project/bin/linux-arm32/liblivi_godot_shell.so
+	# The template named after its pack, the extension and the fonts beside them.
+	install -Dm755 "$srcdir"/rel/livi-shell "$_d"/livi-shell
+	install -Dm644 "$srcdir"/rel/livi-shell.pck "$_d"/livi-shell.pck
+	install -Dm755 "$srcdir"/rel/liblivi_godot_shell.so "$_d"/liblivi_godot_shell.so
+	install -Dm644 "$srcdir"/rel/fonts/*.ttf -t "$_d"/fonts/
 	install -Dm755 "$_r"/livi-shell-test-client "$_d"/livi-shell-test-client
 	install -Dm755 "$srcdir"/livi-shell.sh "$pkgdir"/usr/bin/livi-shell
 	install -Dm755 "$srcdir"/livi-shell-capture.sh "$pkgdir"/usr/bin/livi-shell-capture

@@ -93,8 +93,8 @@ the default for anything that ships. `OUT=` puts the output (and the staged apor
 than `packaging/out`.
 
 `livi-core` installs beside `livi-headunit`, under `/usr/lib/livi-core`. `livi-shell` installs
-the project (with `.godot/`) and the extension at `/usr/lib/livi-shell/project`, where
-`livi_shell.gdextension` finds `res://bin/linux-arm32/liblivi_godot_shell.so`;
+the release template as `/usr/lib/livi-shell/livi-shell` with its pack `livi-shell.pck`, the
+extension and `fonts/` beside it (the editor build is not a dependency: see Engine);
 `/usr/bin/livi-shell`; `/etc/livi-shell.conf`; the systemd units `livi-shell-core` and
 `livi-shell` (and OpenRC scripts) in `-systemd` / `-openrc` subpackages. They are not enabled
 by default, as the kiosk takes the display from GNOME:
@@ -131,13 +131,14 @@ Two things about it:
 - `godot-templates` (`template_release`, no editor code) is built without
   `disable_path_overrides=no`, so it refuses `--path` and `--main-pack`. It runs a `.pck` named
   after the executable and finds the extension at `bin/linux-arm32/...` beside the executable, so
-  it needs its own copy of the 54 MB binary next to the project pck. Tried here: the pck exports
-  with `godot --export-pack` (a `Unit` Linux/arm32 preset with `include_filter="*.yaml, *.ttf"`;
-  the theme loader reads the fonts raw, which an export strips unless their `.import` is
-  `importer="keep"`) and the shell then boots; not packaged.
-- `godot` (the editor build) takes `--path`, so `livi-shell` runs it on the imported project:
-  the same command the VM tests use. The cost is a bigger binary and its startup; it does not
-  start the editor.
+  it needs its own copy of the 54 MB binary next to the project pck. This is what `livi-shell`
+  packages: the pack exports with `godot --export-pack` (`scripts/export-release.sh`, in the
+  native chroot with the aarch64 editor; scripts as text, as that editor cannot load the armv7
+  extension to compile them) and the apk carries the template as `livi-shell`, about 41 MiB
+  smaller compressed than the editor build.
+- `godot` (the editor build) takes `--path`: `LIVI_SHELL_GODOT=/usr/bin/godot` with
+  `LIVI_SHELL_PROJECT` runs it on a project directory (the VM tests, `unit-sync.sh`); it is not
+  installed by the package.
 
 A lean custom build is the follow-up if the unit's memory or start time demands it; the command
 is below, untested here (a full armv7 engine compile was not attempted: Alpine's package covers

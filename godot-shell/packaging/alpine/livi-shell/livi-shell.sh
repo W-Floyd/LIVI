@@ -8,7 +8,9 @@ conf=${LIVI_SHELL_CONF:-/etc/livi-shell.conf}
 [ ! -f "$conf" ] || . "$conf"
 : "${LIVI_SHELL_SOCKET:=livi-shell}"
 export LIVI_SHELL_SOCKET
-godot="${LIVI_SHELL_GODOT:-/usr/bin/godot}"
+# The packaged release template (it runs its pack), else the editor build on a project directory.
+godot="${LIVI_SHELL_GODOT:-/usr/lib/livi-shell/livi-shell}"
+[ -x "$godot" ] || godot=/usr/bin/godot
 # Apps started from the shell need a session bus. The kiosk's is its own, for its life: a user's
 # (/run/user/<uid>/bus) lasts only while someone is logged in, libdbus exits the shell when it
 # goes, and what it activates (portals, AT-SPI) is a desktop's. LIVI_SHELL_DBUS=session keeps the

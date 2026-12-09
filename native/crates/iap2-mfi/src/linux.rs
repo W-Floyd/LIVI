@@ -68,11 +68,17 @@ impl PowerLine {
         }
         // SAFETY: on success the kernel returned a new line fd in req.fd that nothing else owns.
         let line = Self(unsafe { <fs::File as std::os::fd::FromRawFd>::from_raw_fd(req.fd) });
-        sleep(POWER_OFF_SETTLE);
-        line.set(true)
+        line.cycle()
             .map_err(|e| MfiError::Io(format!("power gpio {gpio}: {e}")))?;
-        sleep(POWER_ON_SETTLE);
         Ok(line)
+    }
+
+    fn cycle(&self) -> std::io::Result<()> {
+        self.set(false)?;
+        sleep(POWER_OFF_SETTLE);
+        self.set(true)?;
+        sleep(POWER_ON_SETTLE);
+        Ok(())
     }
 
     fn set(&self, on: bool) -> std::io::Result<()> {
@@ -115,7 +121,16 @@ impl I2cCoprocessor {
             Err(_) => None,
         };
         let bus_path = format!("/dev/i2c-{bus}");
-        let addr = Self::probe(&bus_path)?;
+        let addr = match (Self::probe(&bus_path), &power) {
+            // A chip held in reset for long (a Mobis head unit's stock system
+            // leaves it so) has answered only after a second cycle.
+            (Err(MfiError::NoChip { .. }), Some(line)) => {
+                line.cycle()
+                    .map_err(|e| MfiError::Io(format!("power gpio {power_gpio}: {e}")))?;
+                Self::probe(&bus_path)?
+            }
+            (result, _) => result?,
+        };
         let file = fs::OpenOptions::new()
             .read(true)
             .write(true)

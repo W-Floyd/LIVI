@@ -22,10 +22,12 @@ const SLIDE_MS := 100
 ## A second tap within this acts: restarts, powers off, forgets a phone, removes a file.
 const CONFIRM_MS := 4000
 ## Core sections whose change can show on a settings page.
-const READS := ["config", "system", "sessions", "devices", "precondition", "telemetry", "mfi", "dab", "fm", "update", "cluster", "cameras"]
+const READS := ["config", "system", "sessions", "devices", "precondition", "telemetry", "mfi", "dab", "fm", "update", "cluster", "cameras", "audio"]
 const REFRESH_S := 0.25
 ## An app's values file is read again this often while its section is open: the app writes it too.
 const APP_WATCH_S := 0.5
+## A page showing the clock draws it again this often.
+const TICK_S := 1.0
 ## Apps' settings: `<dir>/*.json`, one schema per app (godot-maps installs one): `id`, `title`,
 ## `icon` (an Icons name), `values` (its values file, under `config_home`), and `sections`:
 ## [{title, rows: [{key, kind: toggle | choice | slider | text | info, label, detail, default,
@@ -53,6 +55,7 @@ var _look_pick := ""
 var _apps := {}
 var _app_text := ""
 var _app_watch_s := 0.0
+var _tick_s := 0.0
 ## What a second tap acts on: a row's index, or "row/tool".
 var _armed := ""
 var _armed_ms := 0
@@ -141,6 +144,10 @@ func _process(delta: float) -> void:
 	if _armed != "" and Time.get_ticks_msec() - _armed_ms > CONFIRM_MS:
 		_armed = ""
 		_refresh(true)
+	_tick_s += delta
+	if bool(_view.get("ticks", false)) and not _sliding and _tick_s >= TICK_S:
+		_tick_s = 0.0
+		_refresh()
 	_app_watch_s += delta
 	if _app_open() and not _sliding and _app_watch_s >= APP_WATCH_S:
 		_app_watch_s = 0.0
@@ -342,7 +349,13 @@ func _livi_items() -> Array:
 
 
 func _item_node(it: Dictionary) -> Control:
-	var n: Control = _group_heading(it.r.label) if it.r.kind == "heading" else _row(it.r, it.id)
+	var n: Control
+	if it.r.kind == "heading":
+		n = _group_heading(it.r.label)
+	elif it.r.kind == "curve":
+		n = _curve(it.r.get("curve", {}))
+	else:
+		n = _row(it.r, it.id)
 	n.set_meta("shape", _shape(it))
 	n.set_meta("data", JSON.stringify(it.r))
 	n.set_meta("armed_tool", _armed_tool(it.r, it.id) if it.r.kind != "heading" else -1)
@@ -486,6 +499,8 @@ func _build_livi() -> void:
 		"text", "color":
 			var r := {kind = "info", label = str(_view.get("value", "")), value = "", enabled = true}
 			_rows.list.add_child(_row(r, -1))
+		"wheels":
+			_rows.list.add_child(_wheels(_view.get("wheels", [])))
 		_:
 			_rows.list.add_child(_note("This page needs LIVI's own settings screen."))
 
@@ -967,6 +982,79 @@ func _stepper(n: Dictionary, id: Variant) -> HBoxContainer:
 	var box := UI.hbox([minus, text, plus], 0.5)
 	box.name = "Stepper"
 	return box
+
+
+## The date or time page: a column per wheel (day, month, year; hour, minute, second), each
+## stepping round its items; a step sets the clock to all three.
+func _wheels(wheels: Array) -> Control:
+	var row := HBoxContainer.new()
+	row.name = "Wheels"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", roundi(ThemeManager.px.gap * 2.0))
+	for i in wheels.size():
+		var items: Array = wheels[i].get("items", [])
+		if items.is_empty():
+			continue
+		var at := int(wheels[i].get("at", 0))
+		var col := VBoxContainer.new()
+		col.alignment = BoxContainer.ALIGNMENT_CENTER
+		col.add_theme_constant_override("separation", roundi(ThemeManager.px.gap * 0.5))
+		var step := func(by: int):
+			Core.settings_wheel(i, posmod(at + by, items.size()))
+			_refresh(true)
+		var up := _flat_button("Up%d" % i, "chevron_up")
+		var down := _flat_button("Down%d" % i, "chevron_down")
+		for b in [up, down]:
+			_style_flat(b)
+			b.add_theme_stylebox_override("normal", _flat_box(ThemeManager.c.surface2))
+			b.custom_minimum_size = Vector2(ThemeManager.px.touch * 1.6, ThemeManager.px.touch)
+		up.pressed.connect(func(): if not _rows.dragged: step.call(1))
+		down.pressed.connect(func(): if not _rows.dragged: step.call(-1))
+		var text := UI.label(str(items[clampi(at, 0, items.size() - 1)]), "display", "display")
+		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col.add_child(up)
+		col.add_child(text)
+		col.add_child(down)
+		row.add_child(col)
+	return row
+
+
+## The EQ curve: its line over the 0 dB line, and the filters as numbered dots, the picked one
+## filled. `c` is the extension's: fractions of the plot, 0,0 top left.
+func _curve(c: Dictionary) -> Control:
+	var plot := Control.new()
+	plot.name = "Curve"
+	plot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plot.custom_minimum_size.y = ThemeManager.px.touch * 3.0
+	var font: Font = ThemeManager.fonts.strong
+	plot.draw.connect(func():
+		var sz: Vector2 = plot.size
+		var at := func(p: Array) -> Vector2: return Vector2(float(p[0]) * sz.x, float(p[1]) * sz.y)
+		plot.draw_rect(Rect2(Vector2.ZERO, sz), ThemeManager.c.surface2)
+		var zero: float = float(c.get("zero", 0.5)) * sz.y
+		plot.draw_line(Vector2(0, zero), Vector2(sz.x, zero), ThemeManager.c.line, 1.0)
+		var line := PackedVector2Array()
+		for p in c.get("line", []):
+			line.append(at.call(p))
+		if line.size() > 1:
+			plot.draw_polyline(line, ThemeManager.c.accent, maxf(2.0, ThemeManager.px.gap * 0.15), true)
+		var fs: int = roundi(ThemeManager.px.body * 0.6)
+		var r: float = fs * 0.95
+		for d in c.get("dots", []):
+			var o: Vector2 = at.call([d.get("x", 0.0), d.get("y", 0.0)])
+			var tint: Color = ThemeManager.c.accent if bool(d.get("on", true)) else ThemeManager.c.dim
+			if bool(d.get("picked", false)):
+				plot.draw_circle(o, r, tint)
+			else:
+				plot.draw_circle(o, r, ThemeManager.c.surface2)
+				plot.draw_arc(o, r, 0.0, TAU, 24, tint, 2.0, true)
+			var label := str(d.get("label", ""))
+			var w: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+			var color: Color = ThemeManager.c.on_accent if bool(d.get("picked", false)) else ThemeManager.c.text
+			var base := o + Vector2(-w * 0.5, (font.get_ascent(fs) - font.get_descent(fs)) * 0.5)
+			plot.draw_string(font, base, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, color))
+	plot.resized.connect(plot.queue_redraw)
+	return plot
 
 
 ## The number page: the value, and steps of one, ten and a hundred times the number's step.

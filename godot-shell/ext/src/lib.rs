@@ -301,6 +301,12 @@ impl CoreLink {
         taken
     }
 
+    /// A date or time wheel turned.
+    #[func]
+    fn settings_wheel(&mut self, wheel: i64, item: i64) {
+        self.settings_do(|c, _| c.wheel(wheel.max(0) as usize, item.max(0) as usize));
+    }
+
     #[func]
     fn settings_apply(&mut self) {
         self.settings_do(|c, _| c.apply());

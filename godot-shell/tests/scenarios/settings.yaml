@@ -1,6 +1,6 @@
 name: settings
 # The settings page: LIVI's sections and rows from livi-ui-model, changed through the core as
-# the stock UI changes them, a restart-only change behind Apply, and the shell's own look.
+# the stock UI changes them, Apply while the core holds a change for it, and the shell's own look.
 viewport: { width: 1920, height: 720 }
 clock: 2026-11-09T08:30:00
 fixtures:
@@ -88,14 +88,14 @@ steps:
           return "the list did not scroll"
       if shell.get_node("Settings/Heading/Title").text != "General":
           return "the drag opened a row"
-  # A restart-only setting changed while a phone is connected waits for Apply.
-  - set: { core: { sessions: { total: 1 } } }
-  - wait: { frames: 20 }
-  - set: { core: { config: { carName: Kia } } }
+  # Apply shows while the core says a change waits for it (a phone session to restart).
+  - set: { core: { system: { applyPending: true } } }
   - wait: { frames: 20 }
   - expect_node: { path: Settings/Header/Apply, visible: true }
   - tap: { node: Settings/Header/Apply }
   - expect_action: { ApplySettings: null }
+  - set: { core: { system: { applyPending: false } } }
+  - wait: { frames: 20 }
   - expect_node: { path: Settings/Header/Apply, visible: false }
   # The shell's look: set at once, and Day or Night holds against the core's night mode.
   - tap: { node: Settings/Sections/List/Look }
@@ -207,3 +207,32 @@ steps:
           return "Reboot acted on the first tap"
   - tap: { node: Settings/Rows/List/Tap again_ Reboot }
   - expect_action: { Reboot: null }
+  # The EQ being edited, drawn: its curve over the 0 dB line, a dot per filter on the filters page.
+  # Whole, not leaf by leaf: a set below a profile the state lacks has nowhere to go.
+  - gdscript: |
+      var e: String = Core.fake_set("config/eqProfiles", {Car = {filters = {
+          a = {kind = "lowShelf", freq = 120.0, gainDb = 6.0, q = 0.7},
+          b = {kind = "bell", freq = 3000.0, gainDb = -8.0, q = 1.4}}}})
+      if e == "":
+          e = Core.fake_set("config/eqEdit", "Car")
+      if e != "":
+          return e
+      await runner.frames(20)
+  - tap: { node: Settings/Sections/List/Audio }
+  - gdscript: |
+      var rows: DragScroll = shell.get_node("Settings/Rows")
+      rows.reveal(rows.list.get_node("EQ"))
+  - wait: { frames: 2 }
+  - tap: { node: Settings/Rows/List/EQ }
+  - expect_node: { path: Settings/Heading/Title, text: EQ }
+  # A profile opens its editor (a row that opens another page).
+  - tap: { node: Settings/Rows/List/Car }
+  - expect_node: { path: Settings/Rows/List/Curve, visible: true }
+  - gdscript: |
+      var plot: Control = shell.get_node("Settings/Rows/List/Curve")
+      if plot.size.y < 50 or plot.size.x < 200:
+          return "curve plot is %s" % plot.size
+  - screenshot: { name: settings-eq-curve, compare: false }
+  - tap: { node: Settings/Rows/List/Filters }
+  - expect_node: { path: Settings/Rows/List/Curve, visible: true }
+  - screenshot: { name: settings-eq-filters, compare: false }

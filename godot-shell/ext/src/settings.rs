@@ -36,6 +36,9 @@ pub struct Controller {
     stack: Vec<usize>,
     strings: Strings,
     rows: Vec<Row>,
+    /// The date or time wheels' picks, taken when their page opens: the clock ticks on under
+    /// them, and a wheel turned sends all of them.
+    wheels: Option<Vec<usize>>,
     watching: Vec<Watch>,
     /// A page's Import open: its folders replace the page until a file is picked or Up leaves.
     browser: Option<Browser>,
@@ -63,6 +66,7 @@ impl Controller {
             stack: Vec::new(),
             strings: Strings::new("en"),
             rows: Vec::new(),
+            wheels: None,
             watching: Vec::new(),
             browser: None,
             browse_roots: Vec::new(),
@@ -106,12 +110,17 @@ impl Controller {
             // Core says when a change waits for Apply (a phone session to restart).
             "apply": state["system"]["applyPending"].as_bool().unwrap_or(false),
             "applyText": t.t("settings.apply", "Apply"),
+            // The page shows the clock: draw it again each second.
+            "ticks": self.model.watches(&self.stack).contains(&Watch::Clock),
         });
         let Some(mut screen) = self.model.screen(&self.stack, state, t) else {
             return out;
         };
         if let Some(b) = &self.browser {
             screen = Screen::List { title: b.title(t), rows: b.rows(t) };
+        }
+        if !matches!(screen, Screen::Wheels { .. }) {
+            self.wheels = None;
         }
         let body = match screen {
             Screen::List { rows, .. } => {
@@ -133,7 +142,14 @@ impl Controller {
             }),
             Screen::Color { value, .. } => json!({ "kind": "color", "value": value }),
             Screen::Slider { level, text, .. } => json!({ "kind": "slider", "level": level, "text": text }),
-            Screen::Calibration { .. } | Screen::Wheels { .. } => json!({ "kind": "unsupported" }),
+            Screen::Wheels { wheels, .. } => {
+                let at = self.wheels.get_or_insert_with(|| wheels.iter().map(|w| w.at).collect());
+                json!({
+                    "kind": "wheels",
+                    "wheels": wheels.iter().zip(at.iter()).map(|(w, at)| json!({ "items": w.items, "at": at })).collect::<Vec<_>>(),
+                })
+            }
+            Screen::Calibration { .. } => json!({ "kind": "unsupported" }),
             Screen::Custom { .. } => json!({ "kind": "unsupported" }),
         };
         if let (Value::Object(o), Value::Object(b)) = (&mut out, body) {
@@ -336,6 +352,14 @@ impl Controller {
         send(change.into_iter().collect())
     }
 
+    /// A date or time wheel turned to `item`: sets the clock to all the wheels' picks.
+    pub fn wheel(&mut self, wheel: usize, item: usize) -> Vec<Out> {
+        let Some(at) = self.wheels.as_mut() else { return Vec::new() };
+        let Some(w) = at.get_mut(wheel) else { return Vec::new() };
+        *w = item;
+        send(self.model.clock(&self.stack, at).into_iter().collect())
+    }
+
     /// Restarts the phone sessions with the waiting settings.
     pub fn apply(&mut self) -> Vec<Out> {
         vec![act(Action::ApplySettings)]
@@ -475,6 +499,9 @@ fn plain_row(r: &Row) -> Value {
     if calibrates {
         v["detail"] = json!("Needs LIVI's own screen");
     }
+    if r.kind == RowKind::Curve {
+        v["curve"] = curve(r);
+    }
     if let Some(g) = r.icon.map(glyph).filter(|g| !g.is_empty()) {
         v["glyph"] = json!(g);
     }
@@ -514,6 +541,23 @@ fn plain_row(r: &Row) -> Value {
             .collect();
     }
     v
+}
+
+/// An EQ curve row for drawing: its line and dots as fractions of the plot, 0,0 top left, and
+/// where 0 dB sits.
+fn curve(r: &Row) -> Value {
+    use livi_ui_model::settings::custom::eq::{HEIGHT, WIDTH, curve_path};
+    // The path is "M x y L x y ...", in WIDTH × HEIGHT.
+    let points = |path: &str| -> Vec<[f64; 2]> {
+        let n: Vec<f64> = path.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+        n.chunks_exact(2).map(|p| [p[0] / WIDTH, p[1] / HEIGHT]).collect()
+    };
+    let zero = points(&curve_path(&Default::default())).first().map_or(0.5, |p| p[1]);
+    json!({
+        "line": points(&r.value),
+        "zero": zero,
+        "dots": r.points.iter().map(|d| json!({ "x": d.x, "y": d.y, "label": d.label, "on": d.on, "picked": d.picked })).collect::<Vec<_>>(),
+    })
 }
 
 fn act(a: Action) -> Out {
@@ -749,6 +793,34 @@ mod tests {
         assert_eq!(colors["titles"], json!(["Appearance", "UI Colors"]));
         c.back();
         assert_eq!(c.view(&s)["depth"], 1);
+    }
+
+    #[test]
+    fn wheels_set_the_clock_and_the_eq_curve_is_drawn() {
+        let s = state(json!({
+            "config": { "eqEdit": "Car", "eqProfiles": { "Car": {} } },
+        }));
+        let mut c = Controller::new();
+        // Date & Time shows on Linux only: reached by its route.
+        c.stack = c.model.find(&["general", "dateTime"]).unwrap();
+        assert_eq!(c.view(&s)["ticks"], true);
+        c.stack = c.model.find(&["general", "dateTime", "date"]).unwrap();
+        let v = c.view(&s);
+        assert_eq!(v["kind"], "wheels");
+        assert_eq!(v["wheels"].as_array().map(Vec::len), Some(3));
+        assert_eq!(v["ticks"], false);
+        let out = c.wheel(0, 0);
+        assert!(matches!(&out[..], [Out::Act(Action::SetDate { day: 1, .. })]), "{out:?}");
+        assert_eq!(c.view(&s)["wheels"][0]["at"], 0);
+
+        c.stack = c.model.find(&["audio", "eq", "edit"]).unwrap();
+        let v = c.view(&s);
+        let curve = v["rows"].as_array().unwrap().iter().find(|r| r["kind"] == "curve").unwrap();
+        let line = curve["curve"]["line"].as_array().unwrap();
+        assert!(line.len() > 100);
+        // A flat profile lies on the 0 dB line, end to end.
+        assert_eq!(line[0], json!([0.0, curve["curve"]["zero"]]));
+        assert_eq!(line[line.len() - 1][0], 1.0);
     }
 
     #[test]

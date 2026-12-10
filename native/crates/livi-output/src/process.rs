@@ -301,14 +301,6 @@ unsafe extern "C" {
     fn signal(sig: c_int, handler: usize) -> usize;
 }
 
-// musl has no execinfo: the crash dump is the header alone.
-#[cfg(target_env = "musl")]
-unsafe fn backtrace(_: *mut *mut c_void, _: c_int) -> c_int {
-    0
-}
-#[cfg(target_env = "musl")]
-unsafe fn backtrace_symbols_fd(_: *const *mut c_void, _: c_int, _: c_int) {}
-
 extern "C" fn on_crash(sig: c_int) {
     const HEADER: &[u8] = b"\n=== livi-output CRASH backtrace ===\n";
     let mut frames = [core::ptr::null_mut::<c_void>(); 64];

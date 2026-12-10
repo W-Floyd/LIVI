@@ -11,11 +11,11 @@ pub fn unix_ms() -> f64 {
 }
 
 #[cfg(not(target_os = "ios"))]
+#[allow(clippy::field_reassign_with_default)]
 pub fn set_clock(secs: i64) -> std::io::Result<()> {
-    let at = libc::timespec {
-        tv_sec: secs as _,
-        tv_nsec: 0,
-    };
+    // Not a struct literal, nor `..Default::default()`: 32-bit musl's timespec has private padding.
+    let mut at: libc::timespec = Default::default();
+    at.tv_sec = secs as _;
     // SAFETY: at is a valid timespec for the call.
     if unsafe { libc::clock_settime(libc::CLOCK_REALTIME, &at) } != 0 {
         return Err(std::io::Error::last_os_error());

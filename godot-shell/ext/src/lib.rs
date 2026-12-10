@@ -293,8 +293,8 @@ impl CoreLink {
     #[func]
     fn settings_text(&mut self, row: i64, text: GString) -> bool {
         let mut taken = false;
-        self.settings_do(|c, _| {
-            let out = c.text(row, &text.to_string());
+        self.settings_do(|c, s| {
+            let out = c.text(row, &text.to_string(), s);
             taken = !out.is_empty();
             out
         });
@@ -302,13 +302,8 @@ impl CoreLink {
     }
 
     #[func]
-    fn settings_dialog(&mut self, i: i64) {
-        self.settings_do(|c, _| c.dialog_press(i.max(0) as usize));
-    }
-
-    #[func]
     fn settings_apply(&mut self) {
-        self.settings_do(|c, s| c.apply(s));
+        self.settings_do(|c, _| c.apply());
     }
 
     /// The page closed: stops what its custom pages watched.
@@ -408,6 +403,8 @@ impl CoreLink {
                     self.signals().open_page().emit(&GString::from(&path));
                 }
                 Event::Spectrum(_) => {}
+                // Keys for LIVI's own UI; the shell takes its keys from the input devices.
+                Event::Key(_) => {}
             }
         }
     }

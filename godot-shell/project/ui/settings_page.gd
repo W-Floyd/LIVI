@@ -279,7 +279,7 @@ func _build(rebuild := false) -> void:
 			items = _livi_items()
 		else:
 			whole = _build_livi
-	var structure := JSON.stringify([section, _look_pick, titles, _view.get("kind"), _view.get("dialog"),
+	var structure := JSON.stringify([section, _look_pick, titles, _view.get("kind"),
 		items.map(func(it): return it.key) if items != null else null])
 	var remade := rebuild or items == null or structure != _rows_structure
 	_rows_structure = structure
@@ -291,9 +291,6 @@ func _build(rebuild := false) -> void:
 		if items == null:
 			whole.call()
 		else:
-			var d = _view.get("dialog")
-			if not look and d is Dictionary:
-				_rows.list.add_child(_dialog(d))
 			for it in items:
 				_rows.list.add_child(_item_node(it))
 	else:
@@ -1061,32 +1058,6 @@ func _add_picks(opts: Array, on_pick: Callable) -> void:
 		_rows.list.add_child(b)
 
 
-func _dialog(d: Dictionary) -> Control:
-	var card := PanelContainer.new()
-	card.name = "Dialog"
-	var box := _flat_box(ThemeManager.c.surface2)
-	box.set_content_margin_all(ThemeManager.px.gap * 1.2)
-	card.add_theme_stylebox_override("panel", box)
-	var items: Array = [UI.label(str(d.get("title", "")), "strong", "body")]
-	var rows: Array = d.get("rows", [])
-	for i in rows.size():
-		var r: Dictionary = rows[i]
-		if bool(r.get("acts", false)) or str(r.get("button", "")) != "":
-			var b := Button.new()
-			b.text = str(r.get("button", "")) if str(r.get("button", "")) != "" else str(r.get("label", ""))
-			b.focus_mode = Control.FOCUS_NONE
-			b.custom_minimum_size.y = ThemeManager.px.touch
-			b.disabled = not bool(r.get("enabled", true))
-			b.pressed.connect(func(): if not _rows.dragged: Core.settings_dialog(i); _refresh(true))
-			items.append(b)
-		else:
-			items.append(UI.label(str(r.get("label", "")), "body", "body", "dim"))
-	var v := UI.vbox(items, 0.6)
-	UI.style_boxes(v)
-	card.add_child(v)
-	return card
-
-
 func _note(text: String) -> Label:
 	var l := UI.label(text, "body", "body", "dim")
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1112,6 +1083,10 @@ func _livi_or_look(id: Variant, what: String) -> void:
 			Core.settings_toggle(i)
 		"press":
 			var r: Dictionary = _view.get("rows", [])[i]
+			if bool(r.get("confirms", false)) and _armed != str(i):
+				_arm(str(i))
+				return
+			_armed = ""
 			Core.settings_press(i)
 			# Stock shows the phone it just switched to.
 			if str(r.get("local", "")) == "projection":

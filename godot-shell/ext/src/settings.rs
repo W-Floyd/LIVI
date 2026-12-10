@@ -12,10 +12,9 @@ use livi_ui_model::settings::custom::Watch;
 use livi_ui_model::settings::custom::files::Wanted;
 use livi_ui_model::settings::custom::icon;
 use livi_ui_model::settings::node::Radio;
-use livi_ui_model::settings::restart::{pending, sessions_open};
 use livi_ui_model::settings::schema;
 use livi_ui_model::settings::view::{
-    Change, Dialog, Facts, Local, Presence, Row, RowKind, Screen, Settings,
+    Change, Facts, Local, Presence, Row, RowKind, Screen, Settings,
 };
 use serde_json::{Value, json};
 
@@ -36,12 +35,7 @@ pub struct Controller {
     /// Into the tree; empty is the section list, `[section, ...]` below it.
     stack: Vec<usize>,
     strings: Strings,
-    /// The config the phone sessions started with: a restart-only key differing from it waits
-    /// for Apply.
-    baseline: Option<Value>,
     rows: Vec<Row>,
-    dialog: Option<Dialog>,
-    dismissed: Option<String>,
     watching: Vec<Watch>,
     /// A page's Import open: its folders replace the page until a file is picked or Up leaves.
     browser: Option<Browser>,
@@ -68,10 +62,7 @@ impl Controller {
             }),
             stack: Vec::new(),
             strings: Strings::new("en"),
-            baseline: None,
             rows: Vec::new(),
-            dialog: None,
-            dismissed: None,
             watching: Vec::new(),
             browser: None,
             browse_roots: Vec::new(),
@@ -87,11 +78,6 @@ impl Controller {
         if self.model.screen(&self.stack, state, &self.strings).is_none() {
             self.stack.clear();
         }
-        let open = sessions_open(state);
-        if !open || self.baseline.is_none() {
-            self.baseline = Some(state["config"].clone());
-        }
-        let waiting = self.baseline.as_ref().is_some_and(|b| pending(&state["config"], b));
         let t = &self.strings;
         let sections: Vec<Value> = match self.model.screen(&[], state, t) {
             Some(Screen::List { rows, .. }) => rows
@@ -117,29 +103,24 @@ impl Controller {
             "section": self.stack.first().map_or(-1, |&i| i as i64),
             "sections": sections,
             "titles": titles,
-            "apply": open && waiting,
+            // Core says when a change waits for Apply (a phone session to restart).
+            "apply": state["system"]["applyPending"].as_bool().unwrap_or(false),
             "applyText": t.t("settings.apply", "Apply"),
         });
         let Some(mut screen) = self.model.screen(&self.stack, state, t) else {
             return out;
         };
         if let Some(b) = &self.browser {
-            screen = Screen::List { title: b.title(t), rows: b.rows(t), dialog: None };
+            screen = Screen::List { title: b.title(t), rows: b.rows(t) };
         }
         let body = match screen {
-            Screen::List { rows, dialog, .. } => {
+            Screen::List { rows, .. } => {
                 let shown: Vec<Value> = rows.iter().map(|r| self.row_json(r, state)).collect();
                 self.rows = rows;
-                let dialog = dialog.filter(|d| self.dismissed.as_ref() != Some(&d.key));
-                let dj = dialog.as_ref().map(|d| {
-                    json!({ "title": d.title, "rows": d.rows.iter().map(plain_row).collect::<Vec<_>>() })
-                });
-                self.dialog = dialog;
-                json!({ "kind": "list", "rows": shown, "dialog": dj })
+                json!({ "kind": "list", "rows": shown })
             }
-            Screen::Select { options, read_only, .. } => json!({
+            Screen::Select { options, .. } => json!({
                 "kind": "select",
-                "readOnly": read_only,
                 "options": options.iter().map(|p| json!({ "label": p.label, "selected": p.selected, "offline": p.offline })).collect::<Vec<_>>(),
             }),
             Screen::Number { value, min, max, step, text, .. } => json!({
@@ -152,7 +133,7 @@ impl Controller {
             }),
             Screen::Color { value, .. } => json!({ "kind": "color", "value": value }),
             Screen::Slider { level, text, .. } => json!({ "kind": "slider", "level": level, "text": text }),
-            Screen::Calibration { .. } => json!({ "kind": "unsupported" }),
+            Screen::Calibration { .. } | Screen::Wheels { .. } => json!({ "kind": "unsupported" }),
             Screen::Custom { .. } => json!({ "kind": "unsupported" }),
         };
         if let (Value::Object(o), Value::Object(b)) = (&mut out, body) {
@@ -183,7 +164,10 @@ impl Controller {
             r.kind == RowKind::Route
                 && self.model.watches(&below).iter().any(|w| matches!(w, Watch::Act(x) if a.contains(x)))
         };
-        v["confirms"] = json!(acts(&[Action::Restart, Action::Reboot, Action::Quit]));
+        v["confirms"] = json!(
+            acts(&[Action::Restart, Action::Reboot, Action::Quit])
+                || matches!(r.local, Some(Local::Confirm(_)))
+        );
         // The unit's bootloader starts the stock system; the page greys it while driving.
         if acts(&[Action::Reboot]) {
             v["parkedOnly"] = json!(true);
@@ -195,12 +179,11 @@ impl Controller {
             let mut at = self.stack.clone();
             at.push(r.node);
             match self.model.screen(&at, state, &self.strings) {
-                Some(Screen::Select { options, read_only, .. }) => {
+                Some(Screen::Select { options, .. }) => {
                     v["options"] = options
                         .iter()
                         .map(|p| json!({ "label": p.label, "selected": p.selected }))
                         .collect();
-                    v["readOnly"] = json!(read_only);
                 }
                 Some(Screen::Number { value, min: Some(lo), max: Some(hi), step, text, .. })
                     if (hi - lo) / step <= INLINE_STEPS =>
@@ -282,6 +265,20 @@ impl Controller {
                     changes.extend(got);
                 }
             }
+            Some(Local::Open(keys)) => {
+                if let Some(stack) = self.model.find(keys) {
+                    self.stack = stack;
+                }
+            }
+            Some(Local::Back) => return self.back(),
+            // The page asked first (`confirms`): this press is the yes.
+            Some(Local::Confirm(ask)) => {
+                changes.push(Change::Act(ask.action));
+                let keys: Vec<&str> = ask.then_open.split('/').collect();
+                if let Some(stack) = self.model.find(&keys) {
+                    self.stack = stack;
+                }
+            }
             _ => {}
         }
         send(changes)
@@ -330,30 +327,17 @@ impl Controller {
 
     /// Typed text for the text page open now (`row < 0`, which closes once taken, as stock's
     /// does) or a row's own; nothing when the field's rules refuse it.
-    pub fn text(&mut self, row: i64, text: &str) -> Vec<Out> {
+    pub fn text(&mut self, row: i64, text: &str, state: &Value) -> Vec<Out> {
         let Some(at) = self.child(row) else { return Vec::new() };
-        let change = self.model.text(&at, text);
+        let change = self.model.text(&at, text, state);
         if row < 0 && change.is_some() {
             self.stack.pop();
         }
         send(change.into_iter().collect())
     }
 
-    pub fn dialog_press(&mut self, i: usize) -> Vec<Out> {
-        let Some(d) = &self.dialog else { return Vec::new() };
-        let Some(r) = d.rows.get(i).filter(|r| r.enabled) else {
-            return Vec::new();
-        };
-        if r.local == Some(livi_ui_model::settings::view::Local::CloseDialog) {
-            self.dismissed = Some(d.key.clone());
-            return Vec::new();
-        }
-        send(r.action.clone().map(Change::Act).into_iter().collect())
-    }
-
     /// Restarts the phone sessions with the waiting settings.
-    pub fn apply(&mut self, state: &Value) -> Vec<Out> {
-        self.baseline = Some(state["config"].clone());
+    pub fn apply(&mut self) -> Vec<Out> {
         vec![act(Action::ApplySettings)]
     }
 
@@ -370,10 +354,12 @@ impl Controller {
             }
         }
         for w in now.iter().filter(|w| !before.contains(w)) {
-            out.push(match w {
-                Watch::LinkSpeed => Out::Msg(ToCore::LinkSpeed { on: true }),
-                Watch::Act(a) => act(a.clone()),
-            });
+            match w {
+                Watch::LinkSpeed => out.push(Out::Msg(ToCore::LinkSpeed { on: true })),
+                Watch::Act(a) => out.push(act(a.clone())),
+                // The date and time page: the shell redraws it on the core's state updates.
+                Watch::Clock => {}
+            }
         }
         out
     }
@@ -447,6 +433,7 @@ fn kind_name(k: RowKind) -> &'static str {
         RowKind::Device => "device",
         RowKind::Picture => "picture",
         RowKind::Pick => "pick",
+        RowKind::Curve => "curve",
     }
 }
 
@@ -474,10 +461,12 @@ fn plain_row(r: &Row) -> Value {
             || r.change.is_some()
             || matches!(r.local, Some(Local::Browse(_) | Local::PickEntry(_))),
     });
-    if let Some(local) = r.local {
+    if let Some(local) = &r.local {
         v["local"] = json!(match local {
-            Local::CloseDialog => "close",
             Local::ToProjection => "projection",
+            Local::Back => "back",
+            Local::Confirm(_) => "confirm",
+            Local::Open(_) => "open",
             Local::Browse(_) => "browse",
             Local::PickEntry(_) => "file",
             Local::CalibrateTouch(_) => "calibrate",
@@ -627,7 +616,7 @@ mod tests {
             (&["Devices"], "iPhone", phones(), tool0, vec![act(Action::ForgetDevice { id: "a".into() })]),
             (&["Devices"], "Pixel 8", phones(), press, vec![]),
             (&["Devices"], "Pixel 8", phones(), tool0, vec![act(Action::ForgetDevice { id: "b".into() })]),
-            (&["General", "FM"], "0 stations", json!({ "dab": { "receiver": "RTL2832U" } }), press, vec![act(Action::FmScan)]),
+            (&["General", "FM"], "0 stations", json!({ "fm": { "receiver": "RTL2832U" } }), press, vec![act(Action::FmScan)]),
             (&["General", "FM", "Station list"], "Rock · 99.5 MHz", fm.clone(), tool0,
                 vec![act(Action::FmFavorite { khz: 99500, favorite: true })]),
             (&["General", "FM", "Station list"], "Jazz · 101.1 MHz", fm.clone(), |c, r, _| c.tool(r, 2),
@@ -648,12 +637,12 @@ mod tests {
                 out
             }, vec![act(Action::Reboot)]),
             // Typed on the field's page, which then closes; refused when too short.
-            (&["General", "Connections"], "Car Name", json!({}), |c, r, _| {
+            (&["General", "Connections"], "Car Name", json!({}), |c, r, s| {
                 c.open(r);
-                c.text(-1, "Kia")
+                c.text(-1, "Kia", s)
             }, vec![set(json!({ "carName": "Kia" }))]),
             (&["General", "Connections", "Wi-Fi"], "Wi-Fi Password", json!({}),
-                |c, r, _| c.text(r as i64, "short"), vec![]),
+                |c, r, s| c.text(r as i64, "short", s), vec![]),
             (&["Appearance", "UI Icon"], "UI Icon", json!({ "config": { "carplayIcon180": "abc" } }), press,
                 vec![set(json!({ "carplayIcon120": "", "carplayIcon180": "", "carplayIcon256": "" }))]),
         ];
@@ -763,17 +752,12 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_setting_waits_for_apply_while_a_phone_is_connected() {
+    fn apply_shows_while_core_says_a_change_waits() {
         let mut c = Controller::new();
-        let open = |cfg: Value| state(json!({ "sessions": { "total": 1 }, "config": cfg }));
-        assert_eq!(c.view(&open(json!({ "carName": "LIVI" })))["apply"], false);
-        let changed = open(json!({ "carName": "Kia" }));
-        assert_eq!(c.view(&changed)["apply"], true);
-        assert_eq!(c.apply(&changed), vec![Out::Act(Action::ApplySettings)]);
-        assert_eq!(c.view(&changed)["apply"], false);
-        // No session: nothing to restart, the change is simply taken.
-        let mut c = Controller::new();
-        c.view(&state(json!({ "config": { "carName": "LIVI" } })));
-        assert_eq!(c.view(&state(json!({ "config": { "carName": "Kia" } })))["apply"], false);
+        for pending in [false, true] {
+            let s = state(json!({ "system": { "applyPending": pending } }));
+            assert_eq!(c.view(&s)["apply"], pending);
+        }
+        assert_eq!(c.apply(), vec![Out::Act(Action::ApplySettings)]);
     }
 }

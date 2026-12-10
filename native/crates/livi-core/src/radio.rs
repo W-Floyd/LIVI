@@ -2,27 +2,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-#[cfg(usb_host)]
-mod audio;
-#[cfg(usb_host)]
+pub(crate) mod audio;
+#[cfg(all(usb_host, feature = "sdr"))]
+mod chip;
+#[cfg(all(usb_host, feature = "sdr"))]
 mod dab;
-#[cfg(usb_host)]
+#[cfg(all(usb_host, feature = "sdr"))]
 mod fm;
-#[cfg(usb_host)]
-mod focus;
-#[cfg(usb_host)]
+pub(crate) mod focus;
+#[cfg(all(usb_host, feature = "sdr"))]
 mod list;
-#[cfg(usb_host)]
+#[cfg(all(usb_host, feature = "sdr"))]
 mod receiver;
-#[cfg(usb_host)]
+#[cfg(all(usb_host, feature = "sdr"))]
 mod thread;
 
-use livi_core_proto::message::MediaControl;
-use livi_core_proto::state::{Dab, Fm, Protocol};
+use livi_core_proto::state::{Dab, Fm, FmStation, MediaCaps, NowPlaying, Player, Protocol};
 use tokio::sync::mpsc;
 
-#[cfg(usb_host)]
-pub use receiver::run;
+#[cfg(all(usb_host, feature = "sdr"))]
+pub use receiver::{now, run};
 
 /// One stick, so one band at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,36 +79,129 @@ pub enum RadioAsk {
         station: Station,
         by: i32,
     },
-    Duck {
-        level: f64,
-        ramp_ms: u32,
-    },
 }
 
 pub type RadioAsks = mpsc::UnboundedReceiver<RadioAsk>;
 
-pub fn media_ask(
-    dab: &Dab,
-    fm: &Fm,
-    phone: Option<Protocol>,
-    control: MediaControl,
-) -> Option<RadioAsk> {
-    dab.receiver.as_ref()?;
-    let playing = dab.playing || fm.playing;
-    let stations = !dab.stations.is_empty() || !fm.stations.is_empty();
-    let take = match phone {
-        Some(Protocol::Carplay) => false,
-        Some(Protocol::Androidauto | Protocol::Airplay) => playing,
-        None => dab.active || fm.active || stations,
-    };
-    if !take {
-        return None;
+pub fn takes_keys(dab: &Dab, fm: &Fm, phone: Option<Protocol>) -> bool {
+    if dab.receiver.is_none() && fm.receiver.is_none() {
+        return false;
     }
-    Some(match control {
-        MediaControl::Next => RadioAsk::Step(1),
-        MediaControl::Prev => RadioAsk::Step(-1),
-        MediaControl::Pause => RadioAsk::Pause,
-        MediaControl::PlayPause if playing => RadioAsk::Pause,
-        MediaControl::PlayPause | MediaControl::Play => RadioAsk::Resume(None),
-    })
+    let stations = !dab.stations.is_empty() || !fm.stations.is_empty();
+    match phone {
+        Some(Protocol::Carplay) => false,
+        Some(Protocol::Androidauto | Protocol::Airplay) => dab.playing || fm.playing,
+        None => dab.active || fm.active || stations,
+    }
+}
+
+pub fn mhz(khz: u32) -> String {
+    format!("{}.{}", khz / 1000, khz % 1000 / 100)
+}
+
+fn mhz_label(khz: u32) -> String {
+    format!("{} MHz", mhz(khz))
+}
+
+fn named(name: &str) -> Option<String> {
+    Some(name.trim())
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+}
+
+pub fn fm_name(st: &FmStation) -> String {
+    named(&st.name).unwrap_or_else(|| mhz_label(st.khz))
+}
+
+fn some(s: String) -> Option<String> {
+    Some(s).filter(|s| !s.is_empty())
+}
+
+fn heard(name: String, text: &Option<String>) -> (Option<String>, Option<String>) {
+    match text {
+        Some(text) => (some(text.clone()), some(name)),
+        None => (some(name), None),
+    }
+}
+
+const STEPS: MediaCaps = MediaCaps {
+    pause: true,
+    next: true,
+    previous: true,
+    seek: false,
+    shuffle: false,
+    repeat: false,
+};
+
+pub fn dab_now(dab: &Dab) -> NowPlaying {
+    let current = dab.station.or(dab.last_station);
+    let tuned = current.and_then(|id| dab.stations.iter().find(|s| s.service_id == id));
+    let label = tuned.map(|s| s.label.clone()).unwrap_or_default();
+    let (title, artist) = heard(label, &dab.text);
+    NowPlaying {
+        title,
+        artist,
+        album: tuned.and_then(|s| some(s.ensemble.clone())),
+        artwork: dab
+            .slide
+            .clone()
+            .filter(|_| dab.playing)
+            .or_else(|| tuned.and_then(|s| s.logo.clone())),
+        playing: Some(dab.playing),
+        player: Some(Player::Dab),
+        can: STEPS,
+        ..Default::default()
+    }
+}
+
+pub fn fm_now(fm: &Fm) -> NowPlaying {
+    let khz = fm.station.or(fm.last_station);
+    let listed = khz.and_then(|k| fm.stations.iter().find(|s| s.khz == k));
+    let name = fm
+        .name
+        .as_deref()
+        .and_then(named)
+        .or_else(|| listed.map(fm_name))
+        .or_else(|| khz.map(mhz_label))
+        .unwrap_or_default();
+    let (title, artist) = heard(name, &fm.text);
+    NowPlaying {
+        title,
+        artist,
+        album: khz.map(mhz_label),
+        playing: Some(fm.playing),
+        player: Some(Player::Fm),
+        can: STEPS,
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use livi_core_proto::state::DabStation;
+
+    #[test]
+    fn a_slide_shows_while_playing_and_the_logo_otherwise() {
+        let mut dab = Dab {
+            station: Some(1),
+            slide: Some("slide".into()),
+            stations: vec![DabStation {
+                service_id: 1,
+                label: "Dlf".into(),
+                short_label: "Dlf".into(),
+                ensemble: "DR Deutschland".into(),
+                channel: "5C".into(),
+                frequency_hz: 178_352_000,
+                favorite: false,
+                hidden: false,
+                logo: Some("logo".into()),
+            }],
+            playing: true,
+            ..Dab::default()
+        };
+        assert_eq!(dab_now(&dab).artwork.as_deref(), Some("slide"));
+        dab.playing = false;
+        assert_eq!(dab_now(&dab).artwork.as_deref(), Some("logo"));
+    }
 }

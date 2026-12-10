@@ -79,6 +79,10 @@ fn known(zone: &str) -> bool {
         && Path::new(ZONEINFO).join(zone).is_file()
 }
 
+pub fn settable() -> bool {
+    !cfg!(target_os = "linux") || Path::new(SET_TIME_HELPER).exists()
+}
+
 pub async fn apply(zone: String) {
     if current_zone().as_deref() == Some(zone.as_str()) {
         return;
@@ -108,11 +112,11 @@ fn offset_minutes(zone: &str, at: jiff::Timestamp) -> Option<i32> {
 
 fn observes_dst(zone: &str) -> bool {
     let year = jiff::Timestamp::now()
-        .to_zoned(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .year();
     let at = |month| {
         jiff::civil::date(year, month, 15)
-            .to_zoned(jiff::tz::TimeZone::UTC)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .ok()
     };
     match (at(1), at(7)) {

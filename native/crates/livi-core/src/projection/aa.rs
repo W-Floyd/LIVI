@@ -4,6 +4,7 @@
 
 use livi_core_proto::aa_events::AaHelperEvent;
 use livi_core_proto::ids::same_mac;
+use livi_core_proto::state::Repeat;
 
 use super::*;
 
@@ -176,7 +177,10 @@ impl Projection {
                         .insert(instance_id, serial);
                 }
             }
-            AaHelperEvent::Input { .. } | AaHelperEvent::AaSession { .. } => {}
+            AaHelperEvent::Input { .. }
+            | AaHelperEvent::AaSession { .. }
+            | AaHelperEvent::Pairing { .. }
+            | AaHelperEvent::PairingDone { .. } => {}
         }
     }
 
@@ -327,10 +331,13 @@ impl Projection {
             artist: from.artist,
             album: from.album,
             app: from.app,
+            app_bundle: None,
             duration_ms: from.duration_ms.map(|ms| ms as f64),
             elapsed_ms: from.elapsed_ms.map(|ms| ms as f64),
             playing: from.playing,
             artwork: from.artwork.map(|art| STANDARD.encode(art)),
+            shuffle: from.shuffle,
+            repeat: repeat(from.repeat, from.repeat_one),
         }
         .apply_to(&mut entry.now_playing);
         if self.is_active(link) {
@@ -370,5 +377,14 @@ impl Projection {
         if self.is_active(link) {
             self.publish();
         }
+    }
+}
+
+fn repeat(all: Option<bool>, one: Option<bool>) -> Option<Repeat> {
+    match (all, one) {
+        (_, Some(true)) => Some(Repeat::One),
+        (Some(true), _) => Some(Repeat::All),
+        (None, None) => None,
+        _ => Some(Repeat::Off),
     }
 }

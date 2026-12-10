@@ -9,11 +9,13 @@ use crate::i18n::Strings;
 use crate::icons::settings_icon;
 use crate::settings::calibration;
 use crate::settings::custom::{self, rows as custom_rows};
+use crate::settings::mask;
 use crate::settings::node::{
-    Choice, CustomPage, Kind, Label, Node, OnPick, OptionValue, Radio, Shown,
+    Choice, CustomPage, Kind, Label, Node, OnPick, OptionSource, OptionValue, Radio,
+    Screen as Display, Shown,
 };
-use crate::settings::sources::{Offer, holds, is_dongle, offers, unit};
-use crate::settings::value::{as_f64, get, patch, same};
+use crate::settings::sources::{Offer, display_for, is_dongle, offers, unit};
+use crate::settings::value::{as_f64, at, get, patch, same};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RowKind {
@@ -32,6 +34,7 @@ pub enum RowKind {
     Device,
     Picture,
     Pick,
+    Curve,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -76,6 +79,16 @@ pub struct Row {
     pub alert: bool,
     pub device: Option<Device>,
     pub binding: Option<&'static str>,
+    pub points: Vec<Point>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+    pub label: String,
+    pub on: bool,
+    pub picked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,20 +107,15 @@ pub struct Device {
     pub presence: Presence,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Local {
-    CloseDialog,
     ToProjection,
+    Back,
+    Confirm(crate::interaction::Confirm),
+    Open(&'static [&'static str]),
     Browse(crate::settings::custom::files::Wanted),
     PickEntry(usize),
     CalibrateTouch(usize),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Dialog {
-    pub title: String,
-    pub rows: Vec<Row>,
-    pub key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -124,7 +132,10 @@ pub struct Facts {
 
 impl Row {
     pub fn focusable(&self) -> bool {
-        !matches!(self.kind, RowKind::Info | RowKind::Progress)
+        !matches!(
+            self.kind,
+            RowKind::Info | RowKind::Progress | RowKind::Curve
+        )
     }
 }
 
@@ -140,12 +151,10 @@ pub enum Screen {
     List {
         title: String,
         rows: Vec<Row>,
-        dialog: Option<Dialog>,
     },
     Select {
         title: String,
         options: Vec<Pick>,
-        read_only: bool,
     },
     Number {
         title: String,
@@ -180,6 +189,10 @@ pub enum Screen {
     Custom {
         title: String,
         page: CustomPage,
+    },
+    Wheels {
+        title: String,
+        wheels: Vec<custom::clock::Wheel>,
     },
 }
 
@@ -254,6 +267,26 @@ pub fn default_color(path: &str) -> &'static str {
     }
 }
 
+fn resolved(node: &Node, source: OptionSource, state: &Value) -> Option<String> {
+    let (screen, field) = match source {
+        OptionSource::DisplayModes(screen) => (screen, "panelDefault"),
+        OptionSource::Connectors => {
+            let screen = match node.path.rsplit('.').next()? {
+                "main" => Display::Main,
+                "cluster" => Display::Cluster,
+                "aux" => Display::Aux,
+                _ => return None,
+            };
+            (screen, "connector")
+        }
+        _ => return None,
+    };
+    display_for(state, screen)?[field]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
 fn choices(node: &Node, state: &Value, t: &Strings) -> Vec<Offer> {
     let Kind::Select {
         options, source, ..
@@ -261,14 +294,24 @@ fn choices(node: &Node, state: &Value, t: &Strings) -> Vec<Offer> {
     else {
         return Vec::new();
     };
-    let fixed = options.iter().map(|c: &Choice| Offer {
-        label: label(t, &c.label),
-        value: option_value(&c.value),
-        offline: false,
+    let automatic = source.and_then(|src| resolved(node, src, state));
+    let offered = options
+        .iter()
+        .filter(|c| c.label.unreadable.is_none_or(|(s, _)| t.offers(s)));
+    let fixed = offered.map(|c: &Choice| {
+        let name = label(t, &c.label);
+        Offer {
+            label: match (&c.value, &automatic) {
+                (OptionValue::Text(""), Some(now)) => format!("{now} ({name})"),
+                _ => name,
+            },
+            value: option_value(&c.value),
+            offline: false,
+        }
     });
     let mut out: Vec<Offer> = fixed.collect();
     if let Some(src) = source {
-        for o in offers(*src, state, t) {
+        for o in offers(*src, state) {
             if !out.iter().any(|x| same(&x.value, &o.value)) {
                 out.push(o);
             }
@@ -296,11 +339,16 @@ pub fn typed_number(text: &str) -> Option<f64> {
         .filter(|v| v.is_finite())
 }
 
+pub fn unsigned_zero(v: f64) -> f64 {
+    if v.abs() < 0.005 { 0.0 } else { v }
+}
+
 fn shown_text(shown: Shown, v: f64) -> String {
     match shown {
         Shown::Plain => number_text(v),
         Shown::Percent => format!("{} %", (v * 100.0).round() as i64),
         Shown::Suffix(s) => format!("{}{s}", number_text(v)),
+        Shown::Fixed(s) => format!("{:.2}{s}", unsigned_zero(v)),
         Shown::DashIfNegative => {
             if v < 0.0 {
                 "-".into()
@@ -313,7 +361,7 @@ fn shown_text(shown: Shown, v: f64) -> String {
 
 fn display(node: &Node, state: &Value, t: &Strings) -> String {
     let config = &state["config"];
-    let raw = get(config, node.path);
+    let raw = get(config, &at(node.path, config));
     match &node.kind {
         Kind::Select { label_path, .. } => choices(node, state, t)
             .into_iter()
@@ -334,9 +382,15 @@ fn display(node: &Node, state: &Value, t: &Strings) -> String {
             .or(*default)
             .map_or_else(String::new, |v| shown_text(node.shown, v)),
         Kind::Slider => as_f64(raw).map_or_else(String::new, |v| shown_text(node.shown, v)),
+        Kind::Route { .. } => match raw.as_bool() {
+            Some(true) => t.t("settings.eqOn", "On"),
+            Some(false) => t.t("settings.eqOff", "Off"),
+            None => String::new(),
+        },
         Kind::Text { .. } | Kind::Color | Kind::KeyBinding { .. } => {
             raw.as_str().unwrap_or("").to_string()
         }
+        Kind::Clock(part) => custom::clock::shown(*part, custom::clock::now()),
         _ => String::new(),
     }
 }
@@ -351,14 +405,14 @@ fn row(node: &Node, state: &Value, t: &Strings) -> Row {
             config,
         );
     }
-    let raw = get(config, node.path);
-    let mut enabled = node.disabled.is_none_or(|c| !holds(c, &state["system"]));
-    if let Kind::Select {
-        read_only: Some(c), ..
-    } = &node.kind
-    {
-        enabled &= !holds(*c, &state["system"]);
-    }
+    let raw = get(config, &at(node.path, config));
+    let enabled = !matches!(
+        node.kind,
+        Kind::Select {
+            source: Some(_),
+            ..
+        }
+    ) || !choices(node, state, t).is_empty();
     let kind = match &node.kind {
         Kind::Route { .. } => RowKind::Route,
         Kind::Checkbox | Kind::Toggle => RowKind::Switch,
@@ -419,11 +473,25 @@ impl Settings {
                     .iter()
                     .filter_map(|c| match c.kind {
                         Kind::Custom(page) => custom::watch(page),
+                        Kind::Clock(_) => Some(custom::Watch::Clock),
                         _ => None,
                     })
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    fn chain(&self, stack: &[usize]) -> Vec<&'static str> {
+        let mut node = &self.root;
+        let mut chain = Vec::new();
+        for &i in stack {
+            let Some(next) = node.children().get(i) else {
+                break;
+            };
+            chain.extend(next.route_key());
+            node = next;
+        }
+        chain
     }
 
     pub fn node(&self, stack: &[usize]) -> Option<&Node> {
@@ -436,7 +504,7 @@ impl Settings {
         let node = self.node(stack)?;
         let title = label(t, node.page_title.as_ref().unwrap_or(&node.label));
         let config = &state["config"];
-        let raw = get(config, node.path);
+        let raw = get(config, &at(node.path, config));
         if let Some((pattern, knobs)) =
             calibration_page(node).and_then(|p| calibration::page(p, state))
         {
@@ -447,29 +515,29 @@ impl Settings {
             });
         }
         Some(match &node.kind {
-            Kind::Route { children, .. } => Screen::List {
-                title,
-                rows: children
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(i, c)| {
-                        let inline = match c.kind {
-                            Kind::Custom(page) => custom_rows(page, state, t, &self.facts),
-                            Kind::BtDeviceList => Some(custom::devices(state, t)),
-                            _ => None,
-                        };
-                        inline
-                            .unwrap_or_else(|| vec![row(c, state, t)])
-                            .into_iter()
-                            .map(move |r| Row { node: i, ..r })
-                    })
-                    .collect(),
-                dialog: children.iter().find_map(|c| match c.kind {
-                    Kind::Custom(page) => custom::dialog(page, state, t, &self.facts),
-                    _ => None,
-                }),
-            },
-            Kind::Select { read_only, .. } => Screen::Select {
+            Kind::Route { children, .. } => {
+                let chain = self.chain(stack);
+                Screen::List {
+                    title,
+                    rows: children
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| mask::shows(c, &chain, state))
+                        .flat_map(|(i, c)| {
+                            let inline = match c.kind {
+                                Kind::Custom(page) => custom_rows(page, state, t, &self.facts),
+                                Kind::BtDeviceList => Some(custom::devices(state, t)),
+                                _ => None,
+                            };
+                            inline
+                                .unwrap_or_else(|| vec![row(c, state, t)])
+                                .into_iter()
+                                .map(move |r| Row { node: i, ..r })
+                        })
+                        .collect(),
+                }
+            }
+            Kind::Select { .. } => Screen::Select {
                 title,
                 options: choices(node, state, t)
                     .into_iter()
@@ -479,7 +547,6 @@ impl Settings {
                         offline: o.offline,
                     })
                     .collect(),
-                read_only: read_only.is_some_and(|c| holds(c, &state["system"])),
             },
             Kind::Number {
                 min,
@@ -525,6 +592,10 @@ impl Settings {
                 text: display(node, state, t),
             },
             Kind::Custom(page) => Screen::Custom { title, page: *page },
+            Kind::Clock(part) => Screen::Wheels {
+                title,
+                wheels: custom::clock::wheels(*part, custom::clock::now()),
+            },
             _ => return None,
         })
     }
@@ -564,8 +635,9 @@ impl Settings {
     pub fn toggle(&self, stack: &[usize], index: usize, state: &Value) -> Option<Change> {
         let node = self.node(stack)?.children().get(index)?;
         matches!(node.kind, Kind::Checkbox | Kind::Toggle).then(|| {
-            let now = get(&state["config"], node.path).as_bool().unwrap_or(false);
-            Change::Config(patch(node.path, Value::from(!now)))
+            let path = at(node.path, &state["config"]);
+            let now = get(&state["config"], &path).as_bool().unwrap_or(false);
+            Change::Config(patch(&path, Value::from(!now)))
         })
     }
 
@@ -587,21 +659,32 @@ impl Settings {
         let Kind::Select {
             label_path,
             on_pick,
-            read_only,
             ..
         } = &node.kind
         else {
             return Vec::new();
         };
-        if read_only.is_some_and(|c| holds(c, &state["system"])) {
-            return Vec::new();
-        }
         let Some(o) = choices(node, state, t).into_iter().nth(option) else {
             return Vec::new();
         };
-        let mut out = vec![Change::Config(patch(node.path, o.value.clone()))];
+        let mut out = vec![Change::Config(patch(
+            &at(node.path, &state["config"]),
+            o.value.clone(),
+        ))];
         if let Some(p) = label_path {
             out.push(Change::Config(patch(p, Value::from(o.label))));
+        }
+        if let Some(OnPick::EvenSlope(slope)) = on_pick
+            && o.value == "linkwitzRiley"
+        {
+            let slope = at(slope, &state["config"]);
+            let now = as_f64(get(&state["config"], &slope)).unwrap_or(24.0);
+            if (now / 6.0).round() as i64 % 2 == 1 {
+                out.push(Change::Config(patch(
+                    &slope,
+                    number_value((now + 6.0).min(48.0)),
+                )));
+            }
         }
         if let Some(OnPick::SwitchDongleOn(radio)) = on_pick
             && is_dongle(&o.value)
@@ -630,7 +713,18 @@ impl Settings {
         if let Some(m) = max {
             stored = stored.min(*m);
         }
-        Some(Change::Config(patch(node.path, number_value(stored))))
+        stored = (stored * 1e6).round() / 1e6 + 0.0;
+        Some(Change::Config(patch(
+            &at(node.path, &state["config"]),
+            number_value(stored),
+        )))
+    }
+
+    pub fn clock(&self, stack: &[usize], at: &[usize]) -> Option<Change> {
+        let Kind::Clock(part) = self.node(stack)?.kind else {
+            return None;
+        };
+        custom::clock::action(part, at).map(Change::Act)
     }
 
     pub fn color_reset(&self, stack: &[usize]) -> Option<Change> {
@@ -638,8 +732,11 @@ impl Settings {
         matches!(node.kind, Kind::Color).then(|| Change::Config(patch(node.path, Value::Null)))
     }
 
-    pub fn text(&self, stack: &[usize], text: &str) -> Option<Change> {
+    pub fn text(&self, stack: &[usize], text: &str, state: &Value) -> Option<Change> {
         let node = self.node(stack)?;
+        if node.path == custom::eq::NAME {
+            return custom::eq::rename(state, text);
+        }
         match &node.kind {
             Kind::Text {
                 min_len,
@@ -651,7 +748,7 @@ impl Settings {
                 let ok = min_len.is_none_or(|m| n >= m)
                     && max_len.is_none_or(|m| n <= m)
                     && (!*url || v.starts_with("http://") || v.starts_with("https://"));
-                ok.then(|| Change::Config(patch(node.path, Value::from(v))))
+                ok.then(|| Change::Config(patch(&at(node.path, &state["config"]), Value::from(v))))
             }
             Kind::Color => {
                 let hex = text.trim();
@@ -675,6 +772,213 @@ mod tests {
 
     use super::*;
     use crate::settings::schema;
+
+    fn list(keys: &[&str], state: &Value) -> Vec<Row> {
+        let s = Settings::new(schema());
+        let stack = s.find(keys).unwrap();
+        let Some(Screen::List { rows, .. }) = s.screen(&stack, state, &Strings::default()) else {
+            panic!("{keys:?} is a list");
+        };
+        rows
+    }
+
+    #[test]
+    fn the_eq_editor_reads_and_writes_the_picked_filter() {
+        let state = json!({ "config": {
+            "eqEdit": "Car",
+            "eqFilter": "2",
+            "eqProfiles": { "Car": { "filters": { "2": { "freq": 51, "gainDb": -8 } } } },
+        } });
+        let rows = list(&["audio", "eq", "edit", "filters", "filter"], &state);
+        assert_eq!(rows[0].kind, RowKind::Curve);
+        assert!(rows.iter().any(|r| r.value == "-8.00 dB"));
+        let s = Settings::new(schema());
+        let stack = s
+            .find(&[
+                "audio",
+                "eq",
+                "edit",
+                "filters",
+                "filter",
+                "eqProfiles.{eq}.filters.{filter}.gainDb",
+            ])
+            .unwrap();
+        let Some(Change::Config(patch)) = s.number(&stack, -3.5, &state) else {
+            panic!("gain is a number");
+        };
+        assert_eq!(patch["eqProfiles"]["Car"]["filters"]["2"]["gainDb"], -3.5);
+    }
+
+    #[test]
+    fn stepping_back_to_zero_shows_no_sign() {
+        let state = json!({ "config": {
+            "eqEdit": "Car",
+            "eqFilter": "1",
+            "eqProfiles": { "Car": { "filters": { "1": { "gainDb": -1.0e-17 } } } },
+        } });
+        let rows = list(&["audio", "eq", "edit", "filters", "filter"], &state);
+        assert!(
+            rows.iter()
+                .any(|r| r.label == "Gain" && r.value == "0.00 dB")
+        );
+        let s = Settings::new(schema());
+        let stack = s
+            .find(&[
+                "audio",
+                "eq",
+                "edit",
+                "filters",
+                "filter",
+                "eqProfiles.{eq}.filters.{filter}.gainDb",
+            ])
+            .unwrap();
+        let Some(Change::Config(patch)) = s.number(&stack, -0.1 + 0.1 - 1.0e-17, &state) else {
+            panic!("gain is a number");
+        };
+        assert_eq!(
+            patch["eqProfiles"]["Car"]["filters"]["1"]["gainDb"],
+            json!(0)
+        );
+    }
+
+    #[test]
+    fn shelves_offer_a_slope_and_lose_q_at_first_order() {
+        let shown = |filter: Value| {
+            let state = json!({ "config": {
+                "eqEdit": "Car",
+                "eqFilter": "1",
+                "eqProfiles": { "Car": { "filters": { "1": filter } } },
+            } });
+            list(&["audio", "eq", "edit", "filters", "filter"], &state)
+                .into_iter()
+                .filter(|r| r.label == "Slope" || r.label == "Q")
+                .map(|r| (r.label, r.value))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shown(json!({ "kind": "bell", "q": 1, "slopeDb": 12 })),
+            [("Q".into(), "1.00".into())]
+        );
+        assert_eq!(
+            shown(json!({ "kind": "lowShelf", "q": 1, "slopeDb": 12 })),
+            [
+                ("Slope".to_string(), "12 dB/oct".to_string()),
+                ("Q".into(), "1.00".into())
+            ]
+        );
+        assert_eq!(
+            shown(json!({ "kind": "highShelf", "q": 1, "slopeDb": 6 })),
+            [("Slope".to_string(), "6 dB/oct".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_notch_has_no_gain() {
+        let state = |kind: &str| {
+            json!({ "config": {
+                "eqEdit": "Car",
+                "eqFilter": "1",
+                "eqProfiles": { "Car": { "filters": { "1": { "kind": kind } } } },
+            } })
+        };
+        let gain = |kind: &str| {
+            list(&["audio", "eq", "edit", "filters", "filter"], &state(kind))
+                .iter()
+                .any(|r| r.label == "Gain")
+        };
+        assert!(gain("bell"));
+        assert!(!gain("notch"));
+    }
+
+    #[test]
+    fn the_passes_show_whether_they_are_on() {
+        let state = json!({ "config": {
+            "eqEdit": "Car",
+            "eqProfiles": { "Car": { "highPass": { "on": true }, "lowPass": { "on": false } } },
+        } });
+        let rows = list(&["audio", "eq", "edit"], &state);
+        let value = |name: &str| rows.iter().find(|r| r.label == name).unwrap().value.clone();
+        assert_eq!(value("High Pass"), "On");
+        assert_eq!(value("Low Pass"), "Off");
+    }
+
+    #[test]
+    fn linkwitz_riley_offers_only_even_orders() {
+        let state = json!({ "config": {
+            "eqEdit": "Car",
+            "eqProfiles": { "Car": { "highPass": { "shape": "butterworth", "slopeDb": 18 } } },
+        } });
+        let s = Settings::new(schema());
+        let pass = s.find(&["audio", "eq", "edit", "highPass"]).unwrap();
+        let at = |key: &str| {
+            let mut stack = pass.clone();
+            stack.extend(
+                s.find(&["audio", "eq", "edit", "highPass", key])
+                    .unwrap()
+                    .last(),
+            );
+            stack
+        };
+        let slope = at("eqProfiles.{eq}.highPass.slopeDb");
+        let shape = at("eqProfiles.{eq}.highPass.shape");
+        let Some(Screen::Select { options, .. }) = s.screen(&slope, &state, &Strings::default())
+        else {
+            panic!("slope is a select");
+        };
+        assert_eq!(options.len(), 8);
+        let changes = s.pick(&shape, 1, &state, &Strings::default());
+        assert_eq!(
+            changes[1],
+            Change::Config(json!({ "eqProfiles": { "Car": { "highPass": { "slopeDb": 24 } } } }))
+        );
+        let lr = json!({ "config": {
+            "eqEdit": "Car",
+            "eqProfiles": { "Car": { "highPass": { "shape": "linkwitzRiley", "slopeDb": 24 } } },
+        } });
+        let Some(Screen::Select { options, .. }) = s.screen(&slope, &lr, &Strings::default())
+        else {
+            panic!("slope is a select");
+        };
+        let labels: Vec<_> = options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(labels, ["12 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"]);
+        assert!(options[1].selected);
+    }
+
+    #[test]
+    fn hidden_settings_leave_rows_out_and_keep_their_nodes() {
+        let state = json!({ "config": { "hiddenSettings": ["dashboard.cluster"] } });
+        let rows = list(&["general", "tabSettings", "dashboard"], &state);
+        let labels: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.node)).collect();
+        assert_eq!(
+            &labels[..3],
+            [("Main Screen", 0), ("Aux Screen", 2), ("Dashboards", 3)]
+        );
+    }
+
+    #[test]
+    fn a_choice_with_nothing_to_choose_is_greyed_out() {
+        let rows = list(&["general", "tabSettings", "camera"], &json!({}));
+        let camera = rows.iter().find(|r| r.label == "Camera").unwrap();
+        assert!(!camera.enabled);
+        let state = json!({ "cameras": [{ "id": "/dev/video0", "label": "Cam" }] });
+        let rows = list(&["general", "tabSettings", "camera"], &state);
+        assert!(rows.iter().find(|r| r.label == "Camera").unwrap().enabled);
+    }
+
+    #[test]
+    fn the_display_defaults_name_what_they_resolve_to() {
+        let state = json!({
+            "system": {
+                "displaysSettable": true,
+                "displays": [{ "connector": "HDMI-A-1", "screen": "main", "current": "1920x1080@60", "panelDefault": "3840x2160", "modes": ["3840x2160", "1920x1080"] }]
+            },
+            "config": { "displayConnector": { "main": "" }, "displayMode": { "main": "" } }
+        });
+        let rows = list(&["general", "screenSettings", "mainScreen"], &state);
+        let value = |l: &str| rows.iter().find(|r| r.label == l).unwrap().value.clone();
+        assert_eq!(value("Connector"), "HDMI-A-1 (Automatic)");
+        assert_eq!(value("Display Mode"), "3840x2160 (Panel default)");
+    }
 
     #[test]
     fn whole_numbers_go_out_as_integers() {
@@ -713,7 +1017,7 @@ mod tests {
         let Some(stack) = s.find(&["appearance", "ui-colors", "highlightColorLight"]) else {
             panic!("highlight colour is in appearance");
         };
-        let saved = |text: &str| match s.text(&stack, text) {
+        let saved = |text: &str| match s.text(&stack, text, &Value::Null) {
             Some(Change::Config(patch)) => {
                 patch["highlightColorLight"].as_str().map(str::to_string)
             }

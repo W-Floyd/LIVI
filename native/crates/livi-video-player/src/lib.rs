@@ -7,8 +7,10 @@ use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use gstreamer_base as gst_base;
 use livi_output_proto::VideoCodec;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Once};
+use livi_video::nal::{CpCodec, CpNalKind};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, Once};
+use std::time::Duration;
 
 mod camera;
 #[cfg(all(test, target_os = "linux"))]
@@ -21,8 +23,9 @@ mod url_player;
     path = "view/mac.rs"
 )]
 #[cfg_attr(in_process, path = "view/in_process.rs")]
+#[cfg_attr(livi_os, path = "view/kms.rs")]
 #[cfg_attr(
-    not(any(all(target_os = "macos", feature = "window-view"), in_process)),
+    not(any(all(target_os = "macos", feature = "window-view"), in_process, livi_os)),
     path = "view/none.rs"
 )]
 mod view;
@@ -66,14 +69,67 @@ pub fn ensure_init() {
     });
 }
 
+static NAMING: Mutex<bool> = Mutex::new(false);
+static NAMED: Condvar = Condvar::new();
+const NAMING_WAIT: Duration = Duration::from_secs(1);
+
+struct Naming;
+
+impl Naming {
+    fn take() -> Self {
+        let busy = locked(&NAMING);
+        let (mut busy, _) = NAMED
+            .wait_timeout_while(busy, NAMING_WAIT, |busy| *busy)
+            .unwrap_or_else(|e| e.into_inner());
+        *busy = true;
+        Self
+    }
+}
+
+impl Drop for Naming {
+    fn drop(&mut self) {
+        gst::glib::set_prgname(Some(livi_output_proto::VIDEO_APP_ID));
+        *locked(&NAMING) = false;
+        NAMED.notify_one();
+    }
+}
+
+pub(crate) fn name_window(msg: &gst::MessageRef, plane: u32) {
+    if msg
+        .structure()
+        .is_none_or(|s| s.name() != "prepare-window-handle")
+    {
+        return;
+    }
+    let Some((tag, _)) = livi_output_proto::plane_place(plane) else {
+        return;
+    };
+    let Some(feeder) = msg
+        .src()
+        .and_then(|s| s.downcast_ref::<gst::Element>())
+        .filter(|sink| sink.factory().is_some_and(|f| f.name() == "waylandsink"))
+        .and_then(|sink| sink.static_pad("sink"))
+        .and_then(|pad| pad.peer())
+    else {
+        return;
+    };
+    let naming = Naming::take();
+    gst::glib::set_prgname(Some(&livi_output_proto::video_app_id(&tag)));
+    feeder.add_probe(gst::PadProbeType::IDLE, move |_, _| {
+        let _ = &naming;
+        gst::PadProbeReturn::Remove
+    });
+}
+
 /// The returned flag goes up on the first error: the pipeline has stopped for good.
-pub fn log_bus_messages(pipeline: &gst::Pipeline) -> Arc<AtomicBool> {
+pub fn log_bus_messages(pipeline: &gst::Pipeline, plane: u32) -> Arc<AtomicBool> {
     let failed = Arc::new(AtomicBool::new(false));
     let Some(bus) = pipeline.bus() else {
         return failed;
     };
     let flag = failed.clone();
     bus.set_sync_handler(move |_, msg| {
+        name_window(msg, plane);
         let src = msg.src().map(|s| s.name().to_string()).unwrap_or_default();
         match msg.view() {
             gst::MessageView::Error(e) => {
@@ -239,25 +295,102 @@ const RANK_URL: i32 = 1;
 const RANK_CAMERA: i32 = 2;
 
 pub struct Player {
+    id: usize,
+    plane: u32,
+    codec: VideoCodec,
+    decoder: String,
+    handle: usize,
+    codec_data: Vec<u8>,
+    decoding: Mutex<Option<Decoding>>,
+    to_keyframe: AtomicBool,
+    started: AtomicBool,
+    stopped: AtomicBool,
+    gamma: Mutex<Option<[f64; 5]>>,
+    view: WindowView,
+    spare: Spare,
+    /// The sender gives the next keyframe only with the next format.
+    held: Mutex<Vec<Vec<u8>>>,
+}
+
+struct Decoding {
     pipeline: gst::Pipeline,
     appsrc: Option<gst_app::AppSrc>,
     glshader: Option<gst::Element>,
-    view: WindowView,
     failed: Arc<AtomicBool>,
     // After the pipeline: it goes once the sink has let go of the display.
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     _relay: Option<wayland_relay::Relay>,
 }
 
+impl Decoding {
+    fn play(&self) {
+        if self.pipeline.set_state(gst::State::Playing).is_err() {
+            self.failed.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn flush(&self) {
+        let Some(src) = &self.appsrc else { return };
+        let _ = src.send_event(gst::event::FlushStart::new());
+        let _ = src.send_event(gst::event::FlushStop::new(true));
+    }
+
+    fn close(self) {
+        let _ = self.pipeline.set_state(gst::State::Null);
+        PIPELINES.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+type Parked = (VideoCodec, String, Vec<u8>, Decoding);
+
+static PARKED: Mutex<Vec<Parked>> = Mutex::new(Vec::new());
+static PIPELINES: AtomicUsize = AtomicUsize::new(0);
+const HELD_MAX: usize = 300;
+static PLAYERS: AtomicUsize = AtomicUsize::new(0);
+
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn cp_codec(codec: VideoCodec) -> Option<CpCodec> {
+    match codec {
+        VideoCodec::H264 => Some(CpCodec::H264),
+        VideoCodec::H265 => Some(CpCodec::H265),
+        VideoCodec::Vp9 | VideoCodec::Av1 => None,
+    }
+}
+
+/// Reused: musl hands freed memory back to the kernel, new frames would cost fresh zeroed pages.
+type Spare = std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
+/// About what the queues in front of the decoder hold.
+const SPARE: usize = 6;
+
+struct Pooled(Vec<u8>, Spare);
+
+impl AsRef<[u8]> for Pooled {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Drop for Pooled {
+    fn drop(&mut self) {
+        let mut spare = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        if spare.len() < SPARE {
+            spare.push(std::mem::take(&mut self.0));
+        }
+    }
+}
+
 impl Player {
-    pub fn new(codec: VideoCodec, handle: usize, codec_data: &[u8]) -> Option<Self> {
+    pub fn new(plane: u32, codec: VideoCodec, handle: usize, codec_data: &[u8]) -> Option<Self> {
         ensure_init();
 
         let sw_only = std::env::var_os("LIVI_GST_SWDEC").is_some();
         let decoder = candidates(codec, sw_only)
             .into_iter()
             .find(|name| usable(name));
-        let Some(decoder) = decoder.as_deref() else {
+        let Some(decoder) = decoder else {
             eprintln!(
                 "[gst_video] no decoder registered for {codec}. Install the GStreamer plugin \
                  providing it, software decoding needs gstreamer1.0-libav ({}).",
@@ -268,49 +401,157 @@ impl Player {
             return None;
         };
 
-        let with_cal = !livi_video::codec::calibration().is_empty();
-        let pipeline = Self::parse(codec, decoder, with_cal, handle)?;
+        let player = Self {
+            id: PLAYERS.fetch_add(1, Ordering::Relaxed),
+            plane,
+            codec,
+            decoder,
+            handle,
+            codec_data: codec_data.to_vec(),
+            decoding: Mutex::new(None),
+            to_keyframe: AtomicBool::new(false),
+            started: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            gamma: Mutex::new(None),
+            view: WindowView::new(),
+            spare: Spare::default(),
+            held: Mutex::new(Vec::new()),
+        };
+        if !player.acquire()? {
+            eprintln!(
+                "[gst_video] player {} waits for a {codec} decoder to be handed back",
+                player.id
+            );
+        }
+        Some(player)
+    }
 
-        let appsrc = pipeline
-            .by_name("src")
-            .and_then(|e| e.downcast::<gst_app::AppSrc>().ok());
-        if let Some(src) = &appsrc
-            && !codec_data.is_empty()
-            && matches!(codec, VideoCodec::H264 | VideoCodec::H265)
+    /// Some(false): every decoder the cap allows is in use. None: no pipeline could be built.
+    fn acquire(&self) -> Option<bool> {
+        let mut decoding = locked(&self.decoding);
+        if decoding.is_some() {
+            return Some(true);
+        }
+        let parked = {
+            let mut parked = locked(&PARKED);
+            match parked.iter().position(|(c, d, data, _)| {
+                *c == self.codec && *d == self.decoder && *data == self.codec_data
+            }) {
+                Some(i) => Some(parked.remove(i).3),
+                None => {
+                    // Its buffers have another format's size, the new ones need their room.
+                    while let Some(i) = parked
+                        .iter()
+                        .position(|(c, d, _, _)| *c == self.codec && *d == self.decoder)
+                    {
+                        parked.remove(i).3.close();
+                    }
+                    let cap = livi_output_proto::video_decoders();
+                    while cap > 0 && PIPELINES.load(Ordering::Relaxed) >= cap && !parked.is_empty()
+                    {
+                        parked.remove(0).3.close();
+                    }
+                    None
+                }
+            }
+        };
+        let reused = parked.is_some();
+        let d = match parked {
+            Some(d) => d,
+            None => {
+                let cap = livi_output_proto::video_decoders();
+                if cap > 0 && PIPELINES.load(Ordering::Relaxed) >= cap {
+                    return Some(false);
+                }
+                let d = self.build()?;
+                PIPELINES.fetch_add(1, Ordering::Relaxed);
+                d
+            }
+        };
+        if let Some(src) = &d.appsrc
+            && !self.codec_data.is_empty()
+            && matches!(self.codec, VideoCodec::H264 | VideoCodec::H265)
         {
-            src.set_caps(Some(&length_prefixed_caps(codec, codec_data)));
+            src.set_caps(Some(&length_prefixed_caps(self.codec, &self.codec_data)));
         }
         #[cfg(target_os = "android")]
-        if let Some(src) = &appsrc
+        if let Some(src) = &d.appsrc
             && let Some(caps) = src.caps()
         {
             src.set_caps(Some(&with_variable_rate(caps)));
         }
+        if let Some(g) = *locked(&self.gamma) {
+            apply_gamma(&d, g);
+        }
+        if reused {
+            eprintln!(
+                "[gst_video] player {} takes over the parked {} pipeline",
+                self.id, self.decoder
+            );
+        }
+        self.view.attach(
+            self.handle,
+            RANK_FRAMES,
+            d.pipeline.by_name("sink").as_ref(),
+        );
+        if self.started.load(Ordering::Relaxed) {
+            d.play();
+        }
+        self.to_keyframe.store(true, Ordering::Relaxed);
+        *decoding = Some(d);
+        Some(true)
+    }
 
-        let player = Self {
+    fn park(&self) {
+        let Some(d) = locked(&self.decoding).take() else {
+            return;
+        };
+        self.view.remove();
+        // A pipeline an error stopped is no use to the next player.
+        if livi_output_proto::video_decoders() == 0 || d.failed.load(Ordering::Relaxed) {
+            d.close();
+            return;
+        }
+        d.flush();
+        let mut parked = locked(&PARKED);
+        if parked
+            .iter()
+            .any(|(c, n, _, _)| *c == self.codec && *n == self.decoder)
+        {
+            drop(parked);
+            d.close();
+        } else {
+            parked.push((self.codec, self.decoder.clone(), self.codec_data.clone(), d));
+        }
+    }
+
+    fn build(&self) -> Option<Decoding> {
+        let with_cal = !livi_video::codec::calibration().is_empty();
+        let pipeline = Self::parse(self.codec, &self.decoder, with_cal, self.handle)?;
+        let d = Decoding {
+            appsrc: pipeline
+                .by_name("src")
+                .and_then(|e| e.downcast::<gst_app::AppSrc>().ok()),
             glshader: pipeline.by_name("cal"),
-            view: WindowView::new(),
-            appsrc,
-            failed: log_bus_messages(&pipeline),
+            failed: log_bus_messages(&pipeline, self.plane),
             #[cfg(all(target_os = "linux", not(target_os = "android")))]
             _relay: pipeline
                 .by_name("sink")
                 .and_then(|sink| wayland_relay::Relay::front(&sink)),
             pipeline,
         };
-
-        if let Some(shader) = &player.glshader {
+        if let Some(shader) = &d.glshader {
             shader.set_property("fragment", CAL_FRAGMENT);
-            player.set_gamma(1.0, 1.0, 1.0, 1.0, 1.0);
+            apply_gamma(&d, [1.0; 5]);
         }
-
-        force_sinks_realtime(&player.pipeline);
-        if let Some(dec) = player.pipeline.by_name("dec") {
-            if cfg!(target_vendor = "apple") && decoder == "avdec_h265" {
+        force_sinks_realtime(&d.pipeline);
+        if let Some(dec) = d.pipeline.by_name("dec") {
+            if cfg!(target_vendor = "apple") && self.decoder == "avdec_h265" {
                 dec.set_property_from_str("thread-type", "frame");
                 dec.set_property("max-threads", 1i32);
                 eprintln!(
-                    "[gst_video] {decoder} thread-type={} max-threads={}",
+                    "[gst_video] {} thread-type={} max-threads={}",
+                    self.decoder,
                     dec.property_value("thread-type")
                         .serialize()
                         .map(|s| s.to_string())
@@ -318,15 +559,9 @@ impl Player {
                     dec.property::<i32>("max-threads")
                 );
             }
-            install_decoder_probes(&dec, decoder, &to_stderr());
+            install_decoder_probes(&dec, &self.decoder, &to_stderr());
         }
-        player.view.attach(
-            handle,
-            RANK_FRAMES,
-            player.pipeline.by_name("sink").as_ref(),
-        );
-
-        Some(player)
+        Some(d)
     }
 
     fn parse(
@@ -377,30 +612,107 @@ impl Player {
     }
 
     pub fn start(&self) {
-        if self.pipeline.set_state(gst::State::Playing).is_err() {
-            self.failed.store(true, Ordering::Relaxed);
+        self.started.store(true, Ordering::Relaxed);
+        if let Some(d) = &*locked(&self.decoding) {
+            d.play();
         }
     }
 
     /// An error stopped the pipeline (decoder, caps, or the display it drew on).
     pub fn failed(&self) -> bool {
-        self.failed.load(Ordering::Relaxed)
+        locked(&self.decoding)
+            .as_ref()
+            .is_some_and(|d| d.failed.load(Ordering::Relaxed))
     }
 
     pub fn stop(&self) {
-        let _ = self.pipeline.set_state(gst::State::Null);
-        self.view.remove();
+        self.stopped.store(true, Ordering::Relaxed);
+        self.park();
     }
 
     pub fn push(&self, data: &[u8]) -> bool {
-        let Some(src) = &self.appsrc else {
-            return false;
-        };
-        if data.is_empty() {
+        if data.is_empty() || self.stopped.load(Ordering::Relaxed) {
             return false;
         }
-        src.push_buffer(gst::Buffer::from_slice(data.to_vec()))
+        if locked(&self.decoding).is_none() {
+            if self.acquire() != Some(true) {
+                self.hold(data);
+                return true;
+            }
+            self.replay();
+        }
+        if self.to_keyframe.load(Ordering::Relaxed)
+            && let Some(cp) = cp_codec(self.codec)
+        {
+            match livi_video::nal::classify_nal(data, cp) {
+                CpNalKind::Keyframe => self.to_keyframe.store(false, Ordering::Relaxed),
+                CpNalKind::Delta => return true,
+                CpNalKind::Params => {}
+            }
+        }
+        match &*locked(&self.decoding) {
+            Some(d) => self.feed(d, data),
+            None => false,
+        }
+    }
+
+    fn hold(&self, data: &[u8]) {
+        let Some(cp) = cp_codec(self.codec) else {
+            return;
+        };
+        let kind = |d: &[u8]| livi_video::nal::classify_nal(d, cp);
+        let mut held = locked(&self.held);
+        let keyed = held.iter().any(|h| kind(h) == CpNalKind::Keyframe);
+        match kind(data) {
+            CpNalKind::Params if keyed => held.clear(),
+            CpNalKind::Params => {}
+            CpNalKind::Keyframe => {
+                let params = held.iter().rposition(|h| kind(h) != CpNalKind::Params);
+                held.drain(..params.map_or(0, |i| i + 1));
+            }
+            CpNalKind::Delta if keyed && held.len() < HELD_MAX => {}
+            CpNalKind::Delta => return,
+        }
+        held.push(data.to_vec());
+    }
+
+    fn replay(&self) {
+        let held = std::mem::take(&mut *locked(&self.held));
+        let Some(cp) = cp_codec(self.codec) else {
+            return;
+        };
+        if !held
+            .iter()
+            .any(|h| livi_video::nal::classify_nal(h, cp) == CpNalKind::Keyframe)
+        {
+            return;
+        }
+        if let Some(d) = &*locked(&self.decoding) {
+            self.to_keyframe.store(false, Ordering::Relaxed);
+            held.iter().for_each(|h| {
+                self.feed(d, h);
+            });
+        }
+    }
+
+    fn feed(&self, d: &Decoding, data: &[u8]) -> bool {
+        let Some(src) = &d.appsrc else {
+            return false;
+        };
+        let mut bytes = self
+            .spare
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop()
+            .unwrap_or_default();
+        bytes.clear();
+        bytes.extend_from_slice(data);
+        src.push_buffer(gst::Buffer::from_slice(Pooled(bytes, self.spare.clone())))
             .is_ok()
+    }
+
+    pub fn id(&self) -> usize {
+        self.id
     }
 
     pub fn set_visible(&self, visible: bool) {
@@ -421,28 +733,36 @@ impl Player {
     }
 
     pub fn flush(&self) {
-        let Some(src) = &self.appsrc else { return };
-        let _ = src.send_event(gst::event::FlushStart::new());
-        let _ = src.send_event(gst::event::FlushStop::new(true));
+        if let Some(d) = &*locked(&self.decoding) {
+            d.flush();
+            self.to_keyframe.store(true, Ordering::Relaxed);
+        }
     }
 
     pub fn set_gamma(&self, gamma: f64, contrast: f64, gain_r: f64, gain_g: f64, gain_b: f64) {
-        let Some(shader) = &self.glshader else { return };
-        let uniforms = gst::Structure::builder("uniforms")
-            .field("u_gamma", if gamma > 0.0 { gamma as f32 } else { 1.0 })
-            .field("u_contrast", contrast as f32)
-            .field("u_gain_r", gain_r as f32)
-            .field("u_gain_g", gain_g as f32)
-            .field("u_gain_b", gain_b as f32)
-            .build();
-        shader.set_property("uniforms", uniforms);
+        let g = [gamma, contrast, gain_r, gain_g, gain_b];
+        *locked(&self.gamma) = Some(g);
+        if let Some(d) = &*locked(&self.decoding) {
+            apply_gamma(d, g);
+        }
     }
+}
+
+fn apply_gamma(d: &Decoding, [gamma, contrast, gain_r, gain_g, gain_b]: [f64; 5]) {
+    let Some(shader) = &d.glshader else { return };
+    let uniforms = gst::Structure::builder("uniforms")
+        .field("u_gamma", if gamma > 0.0 { gamma as f32 } else { 1.0 })
+        .field("u_contrast", contrast as f32)
+        .field("u_gain_r", gain_r as f32)
+        .field("u_gain_g", gain_g as f32)
+        .field("u_gain_b", gain_b as f32)
+        .build();
+    shader.set_property("uniforms", uniforms);
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
-        let _ = self.pipeline.set_state(gst::State::Null);
-        self.view.remove();
+        self.stop();
     }
 }
 
@@ -545,6 +865,25 @@ fn usable(name: &str) -> bool {
     };
     dec.find_property("device-path").is_none()
         || dec.property::<Option<String>>("device-path").as_deref() == Some(node.as_str())
+}
+
+pub fn reserve_scanout(handle: usize) {
+    #[cfg(all(livi_os, not(in_process)))]
+    view::reserve(handle);
+    #[cfg(not(all(livi_os, not(in_process))))]
+    let _ = handle;
+}
+
+pub fn correct(handle: usize, correction: livi_output_proto::display::Correction) {
+    #[cfg(all(livi_os, not(in_process)))]
+    view::correct(handle, correction);
+    #[cfg(not(all(livi_os, not(in_process))))]
+    let _ = (handle, correction);
+}
+
+pub fn plays_urls() -> bool {
+    ensure_init();
+    gst::ElementFactory::find("playbin3").is_some()
 }
 
 pub fn probe(codec: VideoCodec) -> (bool, bool) {

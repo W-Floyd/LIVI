@@ -5,8 +5,8 @@
 pub mod calibration;
 pub mod color;
 pub mod custom;
+pub mod mask;
 pub mod node;
-pub mod restart;
 pub mod schemas;
 pub mod sources;
 pub mod value;
@@ -14,9 +14,10 @@ pub mod view;
 
 use node::{Label, Node};
 
-pub const STATE_READ: [&str; 12] = [
+pub const STATE_READ: [&str; 13] = [
     "config",
     "precondition",
+    "audio",
     "system",
     "telemetry",
     "mfi",
@@ -137,7 +138,7 @@ mod tests {
             all.iter()
                 .filter(|n| matches!(n.kind, Kind::Custom(_)))
                 .count()
-                == 22
+                == 30
         );
     }
 }

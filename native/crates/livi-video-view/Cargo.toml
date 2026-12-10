@@ -8,12 +8,12 @@ license.workspace = true
 livi-output-proto.workspace = true
 livi-video-player = { workspace = true, features = ["window-view"] }
 
-[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+[target.'cfg(any(target_os = "android", target_os = "ios", livi_os))'.dependencies]
 livi-output-proto.workspace = true
 livi-video-player.workspace = true
 
 [build-dependencies]
-cc = "1.11"
+cc = "1.13"
 pkg-config = "0.3"
 livi-cfg.workspace = true
 

@@ -181,15 +181,9 @@ pub fn send_panels(state: &mut LiviState) {
         .iter()
         .enumerate()
         .filter_map(|(i, s)| {
-            let (mm_w, mm_h) = crate::host::panel_mm(state, i)?;
-            if s.width > 0 && s.height > 0 {
-                Some(format!(
-                    "panel {} {} {} {} {}\n",
-                    s.role, mm_w, mm_h, s.width, s.height
-                ))
-            } else {
-                None
-            }
+            let ((mm_w, mm_h), (px_w, px_h)) = crate::host::panel(state, i)?;
+            (px_w > 0 && px_h > 0)
+                .then(|| format!("panel {} {mm_w} {mm_h} {px_w} {px_h}\n", s.role))
         })
         .collect();
     for p in panels {
@@ -237,24 +231,6 @@ fn handle_line(state: &mut LiviState, line: &str) {
                 log::info!("ctrl < {line}");
                 crate::layout::set_fullscreen(state, idx, on);
             }
-        }
-        Command::Claim(tag) => {
-            if crate::shell::bind_waiting_plane(state, &tag) {
-                log::info!("ctrl < claim {tag} (took the plane already waiting)");
-            } else if state.pending_video_tags.len() < 16 {
-                state.pending_video_tags.push_back(tag.clone());
-                log::info!(
-                    "ctrl < claim {tag} (pending: {:?})",
-                    state.pending_video_tags
-                );
-            }
-        }
-        Command::Unclaim(tag) => {
-            state.pending_video_tags.retain(|t| *t != tag);
-            log::info!(
-                "ctrl < unclaim {tag} (pending: {:?})",
-                state.pending_video_tags
-            );
         }
         Command::Place {
             tag,
@@ -307,6 +283,13 @@ fn handle_line(state: &mut LiviState, line: &str) {
             log::info!("ctrl < {line}");
             crate::drm::set_mode(state, idx, mode);
         }
+        Command::Rotation { role, degrees } => {
+            let Some(idx) = state.screen_idx_by_role(&role) else {
+                return;
+            };
+            log::info!("ctrl < {line}");
+            crate::drm::set_rotation(state, idx, degrees);
+        }
         Command::Backdrop([r, g, b]) => {
             let dbg = std::env::var("LIVI_DEBUG_BG").is_ok();
             for s in &mut state.screens {
@@ -321,6 +304,14 @@ fn handle_line(state: &mut LiviState, line: &str) {
             if !dbg {
                 crate::host::damage_all(state);
             }
+        }
+        Command::Blur { role, band } => {
+            if let Some(idx) = state.screen_idx_by_role(&role) {
+                state.screens[idx].blur = band;
+                crate::host::damage_all(state);
+            }
+            let line = format!("blurs {}\n", u8::from(state.blurs));
+            send(state, &line);
         }
         Command::TouchCals(count) => crate::drm::touch_calibrations(state, count),
         Command::TouchCal { name, cal } => crate::drm::touch_calibration(state, name, cal),

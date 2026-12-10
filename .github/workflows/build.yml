@@ -29,6 +29,10 @@ on:
         description: "Build Android arm64 (apk)"
         type: boolean
         default: true
+      ios_arm64:
+        description: "Build iOS arm64 (unsigned ipa)"
+        type: boolean
+        default: true
       publish_nightly:
         description: "Publish nightly release"
         type: boolean
@@ -59,6 +63,7 @@ jobs:
           IN_MACOS_ARM64: ${{ inputs.macos_arm64 }}
           IN_MACOS_X64: ${{ inputs.macos_x64 }}
           IN_ANDROID_ARM64: ${{ inputs.android_arm64 }}
+          IN_IOS_ARM64: ${{ inputs.ios_arm64 }}
         run: |
           set -euo pipefail
 
@@ -74,6 +79,7 @@ jobs:
           if want "$IN_MACOS_ARM64"; then add macos macos-latest arm64 dmg; fi
           if want "$IN_MACOS_X64"; then add macos macos-latest x64 dmg; fi
           if want "$IN_ANDROID_ARM64"; then add android ubuntu-24.04 arm64 apk; fi
+          if want "$IN_IOS_ARM64"; then add ios macos-latest arm64 ipa; fi
 
           matrix="{\"include\":[$(IFS=,; echo "${entries[*]-}")]}"
           is_empty=$([[ ${#entries[@]} -eq 0 ]] && echo true || echo false)
@@ -128,7 +134,7 @@ jobs:
           sudo rm -rf /var/lib/apt/lists/*
 
       - name: Install deps (brew) [macos]
-        if: matrix.os == 'macos'
+        if: matrix.os == 'macos' || matrix.os == 'ios'
         shell: bash
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -179,6 +185,7 @@ jobs:
           set -euo pipefail
           rustup update stable --no-self-update
           rustup toolchain install
+          if [[ "${{ matrix.os }}" == ios ]]; then rustup target add aarch64-apple-ios; fi
           rustc --version
 
       - name: Restore cargo cache
@@ -237,6 +244,15 @@ jobs:
           rm -rf ../dist
           cargo xtask package-android
 
+      - name: Build and package [ios]
+        if: matrix.os == 'ios'
+        working-directory: native
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf ../dist
+          cargo xtask package-ios
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
@@ -289,7 +305,7 @@ jobs:
   nightly:
     name: Publish rolling nightly
     needs: build
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_nightly }}
+    if: ${{ !cancelled() && needs.build.result != 'skipped' && github.event_name == 'workflow_dispatch' && inputs.publish_nightly }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -298,10 +314,11 @@ jobs:
     steps:
       - name: Download build artifacts
         uses: actions/download-artifact@v8
+        continue-on-error: true
         with:
           path: nightly-assets
 
-      - name: Replace the nightly prerelease
+      - name: Update the nightly prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -309,29 +326,84 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           RUN: ${{ github.run_number }}
         run: |
+          set -euo pipefail
           BUILT_AT="$(TZ=Europe/Berlin date +'%Y-%m-%d %H:%M %Z')"
 
-          args=(
-            nightly
-            --repo "$REPO"
-            --target "$SHA"
-            --prerelease
-            --title "Nightly #${RUN} · ${BRANCH} (${SHA:0:7})"
-            --notes "Rolling build of \`${BRANCH}\`.
+          key() {
+            local name
+            name="$(basename "$1")"
+            echo "${name#LIVI-*-}"
+          }
 
-          Run: #${RUN}
-          Commit: \`${SHA}\`
-          Built: ${BUILT_AT}"
-          )
+          image() {
+            jq -cn --arg name "$(basename "$1")" --arg commit "$2" --arg run "$3" \
+              '{name: $name, commit: $commit, run: $run}'
+          }
 
+          declare -A fresh
+          files=()
+          images=()
           while IFS= read -r -d '' file; do
-            args+=("$file")
+            fresh["$(key "$file")"]=1
+            files+=("$file")
+            images+=("$(image "$file" "$SHA" "$RUN")")
           done < <(find nightly-assets -type f -print0)
 
-          gh release delete nightly --repo "$REPO" --yes --cleanup-tag || true
-          gh release create "${args[@]}"
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "nothing was built, the nightly stays as it is"
+            exit 0
+          fi
 
-      - name: Refresh the website and the dongle firmware
+          exists=0
+          echo '{"images":[]}' > old.json
+          if gh release view nightly --repo "$REPO" --json assets --jq '.assets[].name' > old-names.txt; then
+            exists=1
+            if grep -qx nightly.json old-names.txt; then
+              gh release download nightly --repo "$REPO" --pattern nightly.json --output old.json --clobber
+            fi
+          else
+            : > old-names.txt
+          fi
+
+          stale=()
+          while IFS= read -r name; do
+            [[ -z "$name" || "$name" == nightly.json ]] && continue
+            if [[ -n "${fresh[$(key "$name")]:-}" ]]; then
+              printf '%s\n' "${files[@]##*/}" | grep -qxF -- "$name" || stale+=("$name")
+              continue
+            fi
+            entry="$(jq -c --arg name "$name" '.images[] | select(.name == $name)' old.json)"
+            images+=("${entry:-$(image "$name" "" "")}")
+          done < old-names.txt
+
+          printf '%s\n' "${images[@]}" | jq -s '{images: .}' > nightly.json
+          files+=(nightly.json)
+
+          {
+            printf "Rolling build of \`%s\`.\n\n" "$BRANCH"
+            printf "Run: #%s\nCommit: \`%s\`\nBuilt: %s\n\n" "$RUN" "$SHA" "$BUILT_AT"
+            jq -r '.images[] | "- \(.name): " + (if .commit == "" then "older build" else "\(.commit[0:7]) (#\(.run))" end)' nightly.json | sort
+          } > notes.md
+
+          title="Nightly #${RUN} · ${BRANCH} (${SHA:0:7})"
+          if [[ "$exists" == 1 ]]; then
+            gh api -X PATCH "repos/$REPO/git/refs/tags/nightly" -f sha="$SHA" -F force=true > /dev/null
+            gh release upload nightly --repo "$REPO" --clobber "${files[@]}"
+            for name in "${stale[@]}"; do
+              gh release delete-asset nightly "$name" --repo "$REPO" --yes
+            done
+            gh release edit nightly --repo "$REPO" --prerelease --title "$title" --notes-file notes.md
+          else
+            gh release create nightly \
+              --repo "$REPO" \
+              --target "$SHA" \
+              --prerelease \
+              --title "$title" \
+              --notes-file notes.md \
+              "${files[@]}"
+          fi
+
+      - name: Refresh the website and the firmware
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}

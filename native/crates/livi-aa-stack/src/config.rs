@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms: see NOTICE
 
-use livi_core_proto::config::{CarType, Config, HandDriveType};
+use livi_core_proto::config::{CarType, ClusterOverlays, Config, HandDriveType};
 use livi_wifi::{OnAir, Security};
 
 use livi_base::num::round_half_up;
@@ -45,6 +45,7 @@ pub struct AaConfig {
     pub cluster_dpi: Option<u32>,
     pub cluster_view_area: Insets,
     pub cluster_safe_area: Insets,
+    pub cluster_phone_overlays: bool,
     pub disable_audio_output: bool,
     pub mic_device: String,
     pub telephony_audio: bool,
@@ -260,11 +261,7 @@ pub fn from_livi(
             .map(|ap| ap.ssid.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or(name),
-        wifi_password: if cfg.wifi_password.is_empty() {
-            "12345678".to_string()
-        } else {
-            cfg.wifi_password.clone()
-        },
+        wifi_password: cfg.wifi_password.clone(),
         wifi_security: on_air.map(|ap| ap.security).unwrap_or_default(),
         wifi_channel: Some(on_air.map_or(cfg.wifi_channel, |ap| ap.channel.number)),
         fuel_types: fuel_types(cfg.car_type),
@@ -298,6 +295,7 @@ pub fn from_livi(
             left: cfg.cluster_safe_area_left,
             right: cfg.cluster_safe_area_right,
         },
+        cluster_phone_overlays: cfg.cluster_overlays == ClusterOverlays::Phone,
         disable_audio_output: cfg.disable_audio_output,
         mic_device: cfg.audio_input_device.clone().unwrap_or_default(),
         telephony_audio: std::env::var("LIVI_AA_TELEPHONY").is_ok_and(|v| v == "1"),
@@ -569,7 +567,7 @@ pub(crate) mod tests {
         cfg.projection_height = 720;
         cfg.projection_dpi = 0;
         cfg.car_name = "  ".into();
-        cfg.wifi_password = String::new();
+        cfg.wifi_password = "lmx4-di3j-rdv4-8cqi".into();
         cfg.hand = HandDriveType::Rhd;
         cfg.car_type = Some(CarType::HybridGasoline);
         cfg.dashboard.main = true;
@@ -587,7 +585,7 @@ pub(crate) mod tests {
         );
         assert_eq!(aa.hu_name.as_deref(), Some("LIVI"));
         assert_eq!(aa.wifi_ssid, "LIVI");
-        assert_eq!(aa.wifi_password, "12345678");
+        assert_eq!(aa.wifi_password, "lmx4-di3j-rdv4-8cqi");
         assert_eq!((aa.video_width, aa.video_height), (Some(1920), Some(1080)));
         assert_eq!(aa.video_dpi, Some(200));
         assert_eq!(aa.driver_position, 1);

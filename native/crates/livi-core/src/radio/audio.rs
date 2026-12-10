@@ -42,15 +42,18 @@ impl Audio {
             clock_rate: f.rate,
             channels: f.channels,
             latency_ms: 0,
-            realtime: false,
+            realtime: None,
             fed: true,
+            paced: false,
             device,
+            resend_port: 0,
         };
         let (id, _, _) = gst.open_audio(&f.key, &opts).await;
         if id == 0 {
             return;
         }
         gst.set_audio_active(id, true);
+        gst.set_sounding(id, true);
         self.stream = Some(id);
         self.level = s.config.audio_volume;
         gst.set_audio_volume(id, self.level * self.duck, 0);

@@ -6,11 +6,14 @@ use std::sync::{Arc, Mutex};
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
+use livi_output_proto::audio::FileTags;
 use livi_output_proto::{UrlStatus, VideoCodec};
 
 use crate::Say;
 
 const PICKED_RANK: i32 = 1024;
+const STILL: &str = "videoconvert ! videoscale ! video/x-raw,width=480,pixel-aspect-ratio=1/1 ! jpegenc ! appsink name=still sync=false max-buffers=1";
+const STILL_WAIT: gst::ClockTime = gst::ClockTime::from_seconds(3);
 
 pub struct UrlPlayer {
     playbin: gst::Element,
@@ -26,6 +29,9 @@ struct Heard {
     failed: bool,
     hold: Hold,
     start_at: Option<f64>,
+    tags: FileTags,
+    cover: bool,
+    fresh: bool,
 }
 
 #[derive(Debug, Default)]
@@ -62,7 +68,7 @@ impl Hold {
 }
 
 impl UrlPlayer {
-    pub fn new(url: &str, audio_device: &str, window: usize, say: Say) -> Option<Self> {
+    pub fn new(plane: u32, url: &str, audio_device: &str, window: usize, say: Say) -> Option<Self> {
         crate::ensure_init();
         prefer_our_decoders();
         let playbin = gst::ElementFactory::make("playbin3")
@@ -86,7 +92,7 @@ impl UrlPlayer {
             }
             None
         });
-        watch_bus(&playbin, heard.clone(), say.clone());
+        watch_bus(&playbin, plane, heard.clone(), say.clone());
         say(&format!("[gst_video] playbin3 plays {url}"));
         Some(Self {
             playbin,
@@ -135,6 +141,9 @@ impl UrlPlayer {
 
     pub fn set_rate(&self, rate: f64) {
         (self.say)(&format!("[gst_video] the phone sets the rate to {rate}"));
+        if rate == 0.0 {
+            self.keep_still();
+        }
         let live = self.playbin.query_duration::<gst::ClockTime>().is_none();
         let rejoin = {
             let mut heard = self.heard.lock().unwrap_or_else(|e| e.into_inner());
@@ -169,6 +178,43 @@ impl UrlPlayer {
         self.playbin.set_property("mute", muted);
     }
 
+    pub fn take_tags(&self) -> Option<FileTags> {
+        let mut heard = self.heard.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut heard.fresh).then(|| heard.tags.clone())
+    }
+
+    fn keep_still(&self) {
+        {
+            let mut heard = self.heard.lock().unwrap_or_else(|e| e.into_inner());
+            if heard.cover {
+                heard.fresh = true;
+                return;
+            }
+        }
+        let uri = self
+            .playbin
+            .property::<Option<String>>("uri")
+            .unwrap_or_default();
+        if !uri.starts_with("file://") {
+            return;
+        }
+        let at = self
+            .playbin
+            .query_position::<gst::ClockTime>()
+            .unwrap_or(gst::ClockTime::ZERO);
+        let (heard, say) = (self.heard.clone(), self.say.clone());
+        let _ = std::thread::Builder::new()
+            .name("video-still".into())
+            .spawn(move || match still(&uri, at) {
+                Some(still) => {
+                    let mut heard = heard.lock().unwrap_or_else(|e| e.into_inner());
+                    heard.tags.image = Some(still);
+                    heard.fresh = true;
+                }
+                None => say("[gst_video] no still of the picture"),
+            });
+    }
+
     pub fn status(&self) -> UrlStatus {
         let (_, state, _) = self.playbin.state(gst::ClockTime::ZERO);
         let heard = self.heard.lock().unwrap_or_else(|e| e.into_inner());
@@ -192,6 +238,65 @@ impl Drop for UrlPlayer {
     }
 }
 
+fn still(uri: &str, at: gst::ClockTime) -> Option<Vec<u8>> {
+    let sink = gst::parse::bin_from_description(STILL, true).ok()?;
+    let appsink = sink
+        .by_name("still")?
+        .downcast::<gstreamer_app::AppSink>()
+        .ok()?;
+    let source = gst::ElementFactory::make("uridecodebin")
+        .property("uri", uri)
+        .build()
+        .ok()?;
+    source.connect("autoplug-select", false, move |args| {
+        let hardware = args
+            .get(3)
+            .and_then(|a| a.get::<gst::ElementFactory>().ok())
+            .is_some_and(|f| f.has_type(gst::ElementFactoryType::HARDWARE));
+        gst::glib::Type::from_name("GstAutoplugSelectResult")
+            .and_then(gst::glib::EnumClass::with_type)?
+            .to_value(if hardware { 2 } else { 0 })
+    });
+    let pipeline = gst::Pipeline::new();
+    pipeline.add_many([&source, sink.upcast_ref()]).ok()?;
+    let (weak_pipeline, video_in) = (pipeline.downgrade(), sink.static_pad("sink")?);
+    source.connect_pad_added(move |_, pad| {
+        let video = pad
+            .current_caps()
+            .and_then(|c| c.structure(0).map(|s| s.name().starts_with("video/")))
+            .unwrap_or(false);
+        if video && !video_in.is_linked() {
+            let _ = pad.link(&video_in);
+            return;
+        }
+        let Some(pipeline) = weak_pipeline.upgrade() else {
+            return;
+        };
+        let Ok(drop) = gst::ElementFactory::make("fakesink").build() else {
+            return;
+        };
+        if pipeline.add(&drop).is_ok() {
+            let _ = drop.sync_state_with_parent();
+            if let Some(into) = drop.static_pad("sink") {
+                let _ = pad.link(&into);
+            }
+        }
+    });
+    let shot = (|| {
+        pipeline.set_state(gst::State::Paused).ok()?;
+        pipeline.state(STILL_WAIT).0.ok()?;
+        pipeline
+            .seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, at)
+            .ok()?;
+        pipeline.state(STILL_WAIT).0.ok()?;
+        let sample = appsink.try_pull_preroll(STILL_WAIT)?;
+        let map = sample.buffer()?.map_readable().ok()?;
+        Some(map.to_vec())
+    })();
+    let _ = pipeline.set_state(gst::State::Null);
+    shot
+}
+
 fn prefer_our_decoders() {
     let sw_only = std::env::var_os("LIVI_GST_SWDEC").is_some();
     for codec in [VideoCodec::H264, VideoCodec::H265] {
@@ -205,28 +310,31 @@ fn prefer_our_decoders() {
 }
 
 pub(crate) fn video_sink(say: &Say) -> Option<gst::Element> {
+    if cfg!(livi_os) {
+        return gst::parse::launch(&livi_video::codec::sink_chain(None))
+            .inspect_err(|e| say(&format!("[gst_video] no appsink: {e}")))
+            .ok();
+    }
     if cfg!(any(target_vendor = "apple", target_os = "android")) {
         return gst::ElementFactory::make("glimagesink")
             .build()
             .inspect_err(|e| say(&format!("[gst_video] no glimagesink: {e}")))
             .ok();
     }
-    let chosen = livi_video::codec::sink_override();
-    let desc = livi_video::codec::desktop_sink(chosen.as_deref());
-    gst::parse::bin_from_description(desc, true)
+    let desc = livi_video::codec::sink_override().unwrap_or_else(|| {
+        format!(
+            "videoconvert n-threads=0 ! {}",
+            livi_video::codec::desktop_sink(None)
+        )
+    });
+    gst::parse::bin_from_description(&desc, true)
         .inspect_err(|e| say(&format!("[gst_video] no video sink {desc}: {e}")))
         .ok()
         .map(|bin| bin.upcast())
 }
 
 fn audio_sink(device: &str) -> Option<gst::Element> {
-    let (element, device_property) = if cfg!(target_vendor = "apple") {
-        ("osxaudiosink", "unique-id")
-    } else if cfg!(target_os = "android") {
-        ("aaudiosink", "device")
-    } else {
-        ("pulsesink", "device")
-    };
+    let (element, device_property) = livi_output_proto::audio::audio_sink();
     let sink = gst::ElementFactory::make(element).build().ok()?;
     if !device.is_empty() {
         sink.set_property(device_property, device);
@@ -247,11 +355,12 @@ fn watch_decoder(element: &gst::Element, say: &Say) {
     }
 }
 
-fn watch_bus(playbin: &gst::Element, heard: Arc<Mutex<Heard>>, say: Say) {
+fn watch_bus(playbin: &gst::Element, plane: u32, heard: Arc<Mutex<Heard>>, say: Say) {
     let Some(bus) = playbin.bus() else { return };
     let player = playbin.downgrade();
     let own_name = playbin.name().to_string();
     bus.set_sync_handler(move |_, msg| {
+        crate::name_window(msg, plane);
         let src = msg.src().map(|s| s.name().to_string()).unwrap_or_default();
         let mut heard = heard.lock().unwrap_or_else(|e| e.into_inner());
         match msg.view() {
@@ -324,6 +433,31 @@ fn watch_bus(playbin: &gst::Element, heard: Arc<Mutex<Heard>>, say: Say) {
                         "[gst_video] playbin3 stream {:?} {what}",
                         stream.stream_type()
                     ));
+                }
+            }
+            gst::MessageView::Tag(t) => {
+                let tags = t.tags();
+                if heard.tags.title.is_none()
+                    && let Some(title) = tags.get::<gst::tags::Title>()
+                {
+                    heard.tags.title = Some(title.get().to_string());
+                    heard.fresh = true;
+                }
+                let cover = tags
+                    .get::<gst::tags::Image>()
+                    .or_else(|| tags.get::<gst::tags::PreviewImage>())
+                    .and_then(|s| {
+                        s.get()
+                            .buffer()
+                            .and_then(|b| b.map_readable().ok())
+                            .map(|m| m.to_vec())
+                    });
+                if !heard.cover
+                    && let Some(cover) = cover
+                {
+                    heard.tags.image = Some(cover);
+                    heard.cover = true;
+                    heard.fresh = true;
                 }
             }
             gst::MessageView::Eos(_) => {

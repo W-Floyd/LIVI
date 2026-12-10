@@ -78,12 +78,16 @@ impl Hub {
         self.applied.subscribe()
     }
 
+    #[cfg(test)]
     pub fn apply_pending(&self) -> bool {
         *self.applied.borrow() != self.config()
     }
 
-    pub fn apply(&self) -> Option<(Config, Config)> {
-        let next = self.config();
+    pub fn applied_config(&self) -> Config {
+        self.applied.borrow().clone()
+    }
+
+    pub fn apply(&self, next: Config) -> Option<(Config, Config)> {
         let before = self.applied.borrow().clone();
         if before == next {
             return None;
@@ -126,15 +130,21 @@ macro_rules! sections {
     ($then:ident) => {
         $then!(
             appearance "appearance",
+            audio "audio",
             cameras "cameras",
+            cd "cd",
             cluster "cluster",
             config "config",
             dab "dab",
             devices "devices",
             ev_charge "evCharge",
             ev_schedule "evSchedule",
+            files "files",
             fm "fm",
             front "front",
+            interaction "interaction",
+            library "library",
+            line "line",
             mfi "mfi",
             navigation "navigation",
             now_playing "nowPlaying",
@@ -196,6 +206,7 @@ mod tests {
             front: livi,
             sessions: Default::default(),
             now_playing: Default::default(),
+            audio: None,
             video_playback: None,
             telemetry: Default::default(),
             navigation: Default::default(),
@@ -209,6 +220,11 @@ mod tests {
             cluster: Default::default(),
             dab: Default::default(),
             fm: Default::default(),
+            line: Default::default(),
+            cd: Default::default(),
+            files: Default::default(),
+            library: Default::default(),
+            interaction: None,
             cameras: Vec::new(),
             mfi: Default::default(),
             config: defaults(),

@@ -78,15 +78,25 @@ impl AuthCoprocessor for NoCoprocessor {
     }
 }
 
+pub fn der_fits(head: &[u8], size: usize) -> bool {
+    match head {
+        [0x30, 0x82, hi, lo, ..] => {
+            let body = u16::from_be_bytes([*hi, *lo]) as usize;
+            body > 0 && 4 + body <= size
+        }
+        _ => false,
+    }
+}
+
 pub const BUSY_RETRY: Duration = Duration::from_micros(500);
 pub const IO_TIMEOUT: Duration = Duration::from_secs(2);
-pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+pub const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
 pub const AUTH_POLL: Duration = Duration::from_millis(10);
 pub const AUTH_TIMEOUT: Duration = Duration::from_secs(3);
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod linux;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub use linux::I2cCoprocessor;
 
 pub mod ncm;
@@ -98,3 +108,22 @@ pub mod server;
 pub mod file;
 #[cfg(feature = "files")]
 pub use file::FileCoprocessor;
+
+#[cfg(test)]
+mod tests {
+    use super::der_fits;
+
+    #[test]
+    fn a_certificate_header_fits_its_length() {
+        let cert = include_bytes!("testdata/certificate.p7b");
+        assert!(der_fits(&cert[..4], cert.len()));
+    }
+
+    #[test]
+    fn other_chips_hold_no_certificate() {
+        assert!(!der_fits(&[0x00, 0x00, 0x00, 0x00], 0));
+        assert!(!der_fits(&[0xFF, 0xFF, 0xFF, 0xFF], 0xFFFF));
+        assert!(!der_fits(&[0x30, 0x82, 0x01, 0x48], 100));
+        assert!(!der_fits(&[0x30, 0x82, 0x00, 0x00], 4));
+    }
+}

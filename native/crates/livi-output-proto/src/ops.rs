@@ -29,8 +29,11 @@ pub const OP_PLAY_SEEK: u8 = 24;
 pub const OP_PLAY_MUTE: u8 = 25;
 pub const OP_CAMERA_OPEN: u8 = 26;
 pub const OP_CAMERAS_WATCH: u8 = 27;
+pub const OP_AUDIO_MUTE: u8 = 28;
+pub const OP_AUDIO_EQ: u8 = 29;
+pub const OP_FILE_OPEN: u8 = 30;
 /// Fed PCM's backlog bounds: max then target, u32 LE ms each.
-pub const OP_AUDIO_BACKLOG: u8 = 28;
+pub const OP_AUDIO_BACKLOG: u8 = 31;
 
 pub const REPLY_PORT: u8 = 1;
 pub const REPLY_CONFIG: u8 = 2;
@@ -42,5 +45,7 @@ pub const REPLY_FEED: u8 = 7;
 pub const REPLY_URL_STATUS: u8 = 8;
 pub const REPLY_AUDIO_DELAY: u8 = 9;
 pub const REPLY_CAMERAS: u8 = 10;
+pub const REPLY_AUDIO_INFO: u8 = 11;
+pub const REPLY_FILE_TAGS: u8 = 12;
 /// The plane's pipeline was rebuilt mid-stream; it needs a keyframe.
-pub const REPLY_REBUILT: u8 = 11;
+pub const REPLY_REBUILT: u8 = 13;

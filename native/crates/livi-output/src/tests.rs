@@ -75,6 +75,10 @@ impl UrlPlay for FakeUrlPlayer {
         self.0.borrow().status
     }
 
+    fn take_tags(&self) -> Option<livi_output_proto::audio::FileTags> {
+        None
+    }
+
     fn start(&self) {
         self.0.borrow_mut().started += 1;
     }
@@ -110,6 +114,8 @@ struct SpeakerLog {
     visualizer: Vec<u8>,
     output_delay_ms: Option<u32>,
     backlog: Option<(u32, u32)>,
+    ahead_ms: Option<u32>,
+    eq: Option<Option<livi_output_proto::eq::Profile>>,
 }
 
 #[derive(Default, Clone)]
@@ -128,12 +134,20 @@ impl FakeSpeaker {
         self.0.lock().unwrap().ramp_ms
     }
 
+    fn eq(&self) -> Option<Option<livi_output_proto::eq::Profile>> {
+        self.0.lock().unwrap().eq.clone()
+    }
+
     fn set_output_delay(&self, ms: u32) {
         self.0.lock().unwrap().output_delay_ms = Some(ms);
     }
 
     fn backlog(&self) -> Option<(u32, u32)> {
         self.0.lock().unwrap().backlog
+    }
+
+    fn set_ahead(&self, ms: u32) {
+        self.0.lock().unwrap().ahead_ms = Some(ms);
     }
 
     fn visualizer_on(&self) -> Option<bool> {
@@ -162,6 +176,10 @@ impl Drop for FakeTap {
 }
 
 impl Speaker for FakeSpeaker {
+    fn set_eq(&self, profile: Option<&livi_output_proto::eq::Profile>) {
+        self.0.lock().unwrap().eq = Some(profile.cloned());
+    }
+
     fn push_rtp(&self, rtp: &[u8]) {
         self.0.lock().unwrap().pushed.push(rtp.to_vec());
     }
@@ -191,6 +209,18 @@ impl Speaker for FakeSpeaker {
 
     fn set_backlog(&self, max_ms: u32, target_ms: u32) {
         self.0.lock().unwrap().backlog = Some((max_ms, target_ms));
+    }
+
+    fn ahead_ms(&self) -> Option<u32> {
+        self.0.lock().unwrap().ahead_ms
+    }
+
+    fn target_ms(&self) -> Option<u32> {
+        None
+    }
+
+    fn decoded(&self) -> Option<(u32, u8)> {
+        None
     }
 }
 
@@ -233,9 +263,26 @@ type SharedMediaSink = Rc<RefCell<Box<dyn MediaSink>>>;
 #[derive(Default, Clone)]
 struct Fake(Rc<RefCell<World>>);
 
+struct FakeFile;
+
+impl FilePlay for FakeFile {
+    fn take_tags(&self) -> Option<livi_output_proto::audio::FileTags> {
+        None
+    }
+
+    fn status(&self) -> UrlStatus {
+        UrlStatus::default()
+    }
+}
+
 impl Outside for Fake {
     type Plane = FakePlane;
     type UrlPlayer = FakeUrlPlayer;
+    type FilePlayer = FakeFile;
+
+    fn open_file(&self, _: &str, _: f64, _: livi_audio::file::Push) -> Option<FakeFile> {
+        Some(FakeFile)
+    }
     type Ears = SharedSink;
     type Speaker = FakeSpeaker;
     type AudioEars = SharedAudioSink;
@@ -330,7 +377,7 @@ impl Outside for Fake {
             cfg.clock_rate,
             cfg.channels,
             cfg.latency_ms,
-            cfg.realtime,
+            cfg.realtime == Some(true),
             cfg.device.clone(),
         ));
         w.audio_codec_data.push(cfg.codec_data.clone());
@@ -342,6 +389,7 @@ impl Outside for Fake {
         &self,
         key: [u8; 32],
         sink: Box<dyn AudioSink + Send>,
+        _resend_port: u16,
     ) -> Option<(SharedAudioSink, u16, u16)> {
         if self.0.borrow().audio_deaf {
             return None;
@@ -440,6 +488,7 @@ mod feed_tests {
         v.push(2);
         v.extend_from_slice(&0u32.to_le_bytes());
         v.push(if fed { 2 } else { 0 });
+        v.extend_from_slice(&0u16.to_le_bytes());
         v.extend_from_slice(&[0u8; 32]);
         v
     }
@@ -1532,7 +1581,8 @@ fn audio_body(codec: u8, realtime: bool, device: &str) -> Vec<u8> {
     v.extend_from_slice(&44100u32.to_le_bytes());
     v.push(2);
     v.extend_from_slice(&1000u32.to_le_bytes());
-    v.push(u8::from(realtime));
+    v.push(u8::from(realtime) | 4);
+    v.extend_from_slice(&0u16.to_le_bytes());
     v.extend_from_slice(&[5u8; 32]);
     v.extend_from_slice(device.as_bytes());
     v
@@ -1607,7 +1657,7 @@ fn the_codec_byte_picks_the_pipeline() {
 fn an_aac_raw_stream_takes_its_config_from_the_key_slot() {
     let mut f = Fixture::new();
     let mut body = audio_body(4, false, "");
-    body[12..17].copy_from_slice(&[4, 0x13, 0x14, 0x56, 0xe5]);
+    body[14..19].copy_from_slice(&[4, 0x13, 0x14, 0x56, 0xe5]);
 
     f.send(OP_AUDIO_OPEN, MUSIC, &body);
 
@@ -1621,7 +1671,7 @@ fn an_aac_raw_stream_takes_its_config_from_the_key_slot() {
 fn an_audio_message_short_of_the_key_opens_nothing() {
     let mut f = Fixture::new();
 
-    f.send(OP_AUDIO_OPEN, MUSIC, &audio_body(0, false, "")[..43]);
+    f.send(OP_AUDIO_OPEN, MUSIC, &audio_body(0, false, "")[..45]);
 
     assert!(f.replies().is_empty());
     assert!(f.world.0.borrow().speakers.is_empty());
@@ -1822,6 +1872,40 @@ fn the_volume_reaches_the_pipeline() {
 }
 
 #[test]
+fn the_eq_reaches_open_and_later_streams() {
+    use livi_output_proto::eq::{Pass, Profile, Shape};
+    let pass = Pass {
+        on: true,
+        freq: 40.0,
+        shape: Shape::Butterworth,
+        slope_db: 24,
+    };
+    let profile = Profile {
+        gain_db: 0.0,
+        bands: Vec::new(),
+        high_pass: pass,
+        low_pass: Pass { on: false, ..pass },
+        delay_ms: [0.0, 0.0],
+    };
+    let mut f = Fixture::new();
+    f.send(OP_AUDIO_OPEN, MUSIC, &audio_body(0, false, ""));
+    assert_eq!(f.speaker(0).eq(), None);
+
+    f.send(
+        OP_AUDIO_EQ,
+        0,
+        &livi_output_proto::eq::encode(Some(&profile)),
+    );
+    assert_eq!(f.speaker(0).eq(), Some(Some(profile.clone())));
+
+    f.send(OP_AUDIO_OPEN, MUSIC + 1, &audio_body(0, false, ""));
+    assert_eq!(f.speaker(1).eq(), Some(Some(profile)));
+
+    f.send(OP_AUDIO_EQ, 0, &[]);
+    assert_eq!(f.speaker(0).eq(), Some(None));
+}
+
+#[test]
 fn a_volume_message_can_carry_a_ramp() {
     let mut f = Fixture::new();
     f.send(OP_AUDIO_OPEN, MUSIC, &audio_body(0, false, ""));
@@ -1953,6 +2037,48 @@ fn a_stream_tells_its_output_delay_once_it_changes() {
     assert!(
         told.len() >= 2 && *told.last().unwrap() >= 70,
         "a lasting change gets through: {told:?}"
+    );
+}
+
+#[test]
+fn the_info_follows_the_stream_activated_last() {
+    const CALL: u32 = 0x7b00_0002;
+    let mut f = Fixture::new();
+    f.send(OP_AUDIO_OPEN, MUSIC, &audio_body(6, false, ""));
+    f.send(OP_AUDIO_OPEN, CALL, &audio_body(2, true, ""));
+    f.speaker(0).set_ahead(200);
+    f.speaker(1).set_ahead(40);
+    let told = |f: &Fixture| -> Vec<(u32, Option<(bool, u32)>)> {
+        f.replies()
+            .into_iter()
+            .filter(|(op, _, _)| *op == REPLY_AUDIO_INFO)
+            .map(|(_, id, rest)| {
+                let info = livi_output_proto::audio::parse_audio_info(&rest);
+                (id, info.map(|i| (i.realtime == Some(true), i.ahead_ms)))
+            })
+            .collect()
+    };
+
+    f.host.pump_audio_info();
+    assert!(told(&f).is_empty(), "nothing heard, nothing to clear");
+    f.send(OP_AUDIO_ACTIVE, MUSIC, &[1]);
+    f.host.pump_audio_info();
+    f.send(OP_AUDIO_ACTIVE, CALL, &[1]);
+    f.host.pump_audio_info();
+    f.send(OP_AUDIO_ACTIVE, CALL, &[0]);
+    f.host.pump_audio_info();
+    f.send(OP_AUDIO_ACTIVE, MUSIC, &[0]);
+    f.host.pump_audio_info();
+    f.host.pump_audio_info();
+
+    assert_eq!(
+        told(&f),
+        [
+            (MUSIC, Some((false, 200))),
+            (CALL, Some((true, 40))),
+            (MUSIC, Some((false, 200))),
+            (0, None),
+        ]
     );
 }
 
@@ -2397,6 +2523,7 @@ mod building_tests {
     impl Outside for Slow {
         type Plane = Building<FakePlane>;
         type UrlPlayer = FakeUrlPlayer;
+        type FilePlayer = FakeFile;
         type Ears = SharedSink;
         type Speaker = FakeSpeaker;
         type AudioEars = SharedAudioSink;
@@ -2418,6 +2545,10 @@ mod building_tests {
 
         fn play_url(&self, id: u32, url: &str, device: &str) -> Option<FakeUrlPlayer> {
             self.fake.play_url(id, url, device)
+        }
+
+        fn open_file(&self, path: &str, at: f64, push: livi_audio::file::Push) -> Option<FakeFile> {
+            self.fake.open_file(path, at, push)
         }
 
         fn open_camera(&self, id: u32, order: &CameraOrder) -> Option<()> {
@@ -2448,8 +2579,9 @@ mod building_tests {
             &self,
             key: [u8; 32],
             sink: Box<dyn AudioSink + Send>,
+            resend_port: u16,
         ) -> Option<(SharedAudioSink, u16, u16)> {
-            self.fake.listen_audio(key, sink)
+            self.fake.listen_audio(key, sink, resend_port)
         }
 
         fn open_feed(&self, path: &str, sink: Box<dyn MediaSink>) -> Option<SharedMediaSink> {

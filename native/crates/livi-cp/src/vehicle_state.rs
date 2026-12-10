@@ -11,23 +11,27 @@ use crate::opack::{self, Value, dict};
 mod body;
 mod climate;
 mod cluster;
+mod driving;
 mod engines;
 mod media;
 mod navigation;
 mod resources;
 mod rules;
 mod settings;
+mod units;
 mod volume;
 mod wire;
 
 use body::*;
 use climate::*;
 pub use cluster::*;
+use driving::*;
 pub use engines::*;
 pub use media::*;
 use navigation::*;
 use resources::*;
 use settings::*;
+use units::*;
 pub use volume::*;
 use wire::*;
 pub const FEATURE: &str = "vehicleStateProtocol";
@@ -48,6 +52,11 @@ const PERCENT: i64 = 1205;
 const MILLILITERS_PER_100_KM: i64 = 674;
 const REVOLUTIONS_PER_MINUTE: i64 = 981;
 const KILOWATTS: i64 = 884;
+const KILOMETERS_PER_HOUR: i64 = 1032;
+const MILES_PER_HOUR: i64 = 1033;
+const FAHRENHEIT: i64 = 1081;
+const LITERS_PER_100_KM: i64 = 671;
+const MILES_PER_GALLON: i64 = 672;
 const SECONDS: i64 = 251;
 const NO_VALUE: i64 = -6727;
 const WRITTEN: i64 = 0;
@@ -65,8 +74,10 @@ pub enum Lane {
 enum Format {
     Bool = 0,
     Uint8 = 1,
+    Uint16 = 2,
     Uint32 = 3,
     Uint64 = 4,
+    Int8 = 5,
     Int32 = 7,
     Float = 9,
     String = 10,
@@ -201,9 +212,12 @@ impl Characteristic {
         }
         match self.format {
             Format::Float => Some(Value::Real(n)),
-            Format::Uint8 | Format::Uint32 | Format::Uint64 | Format::Int32 => {
-                Some(Value::Int(n.round() as i64))
-            }
+            Format::Uint8
+            | Format::Uint16
+            | Format::Uint32
+            | Format::Uint64
+            | Format::Int8
+            | Format::Int32 => Some(Value::Int(n.round() as i64)),
             _ => None,
         }
     }
@@ -311,15 +325,50 @@ impl Control {
 }
 
 pub type Gauges = serde_json::Map<String, serde_json::Value>;
-pub const GAUGE_KEYS: [&str; 8] = [
+pub const GAUGE_KEYS: [&str; 43] = [
+    "speedKph",
+    "secondarySpeed",
     "rpm",
+    "gear",
+    "reverse",
+    "gearShift",
+    "driveMode",
+    "turnSignal",
+    "hazards",
+    "cruiseState",
+    "cruiseSpeedKph",
+    "speedLimiter",
+    "laneKeepAlert",
+    "proximityRearLeft",
+    "proximityRearRight",
+    "coolantC",
+    "ambientC",
+    "icy",
     "fuelPct",
     "rangeKm",
     "consumptionLPer100Km",
     "consumptionAvgLPer100Km",
+    "batteryPct",
+    "batteryTempC",
+    "rangeElectricKm",
+    "charging",
+    "chargePort",
+    "chargeKw",
+    "powerKw",
+    "powerMinKw",
+    "powerMaxKw",
+    "powerAvailableMinKw",
+    "powerAvailableMaxKw",
+    "powerState",
     "odometerKm",
+    "doors",
+    "seatBelts",
+    "telltales",
     "tirePressure",
     "volume",
+    "units",
+    "temperatureUnit",
+    "language",
 ];
 
 const DRIVER_TARGET_TEMPERATURE: i64 = 520;
@@ -381,13 +430,27 @@ pub struct VehicleState {
     before_max_ac: Option<Vec<(i64, Value)>>,
     controls: Vec<(i64, Control)>,
     radio_commands: Vec<RadioCommand>,
+    last_source: Source,
     image_archive: Option<Vec<u8>>,
     images: BTreeSet<String>,
     history: Vec<HistoryEntry>,
     hidden_by_phone: Vec<u64>,
     zone_ready: bool,
+    signals: Signals,
+    popover: Option<&'static str>,
+    zone_content: String,
     phone: String,
     debug: bool,
+}
+
+#[derive(Default)]
+struct Signals {
+    turn: Option<String>,
+    hazards: bool,
+    tyre_warning: bool,
+    charging: bool,
+    gear: serde_json::Value,
+    reverse: bool,
 }
 
 impl VehicleState {
@@ -395,10 +458,18 @@ impl VehicleState {
         let accessories = vec![
             navigation(),
             automaker_settings(app_version, build_date),
+            seats(false),
             vehicle_resources(),
             fuel(),
             trip_computer(),
+            vehicle_motion(),
             tires(),
+            closures(),
+            indicators(),
+            driver_assistance(),
+            drive_state(),
+            environmental_conditions(),
+            vehicle_units(),
             audio(),
             media(),
             now_playing(),
@@ -412,11 +483,15 @@ impl VehicleState {
             before_max_ac: None,
             controls: radio_controls(),
             radio_commands: Vec::new(),
+            last_source: Source::default(),
             image_archive: None,
             images: BTreeSet::new(),
             history: Vec::new(),
             hidden_by_phone: Vec::new(),
             zone_ready: false,
+            signals: Signals::default(),
+            popover: None,
+            zone_content: String::new(),
             phone: String::new(),
             debug,
         }
@@ -426,14 +501,12 @@ impl VehicleState {
         if !controls {
             return self;
         }
-        let before = self
-            .accessories
-            .iter()
-            .position(|a| a.iid == VEHICLE_RESOURCES)
-            .unwrap_or(self.accessories.len());
-        let climate = vec![climate(), seats()];
+        let Some(at) = self.accessories.iter().position(|a| a.iid == SEATS) else {
+            return self;
+        };
+        let climate = vec![climate(), seats(true)];
         self.values.extend(initial_values(&climate));
-        self.accessories.splice(before..before, climate);
+        self.accessories.splice(at..=at, climate);
         self
     }
 
@@ -660,28 +733,38 @@ impl VehicleState {
     pub fn with_cluster_content(mut self, content: Option<&ClusterContent>) -> Self {
         let Some(content) = content else { return self };
         let added = cluster_content(content);
+        self.zone_content = content.zones[POPOVER_ZONE].clone();
         self.values.extend(initial_values(&added));
         self.accessories.extend(added);
         self
     }
 
     pub fn show_in_zone(&mut self, zone: usize, url: &str) -> Vec<(Lane, Vec<u8>)> {
-        let base = 3073 + 6 * zone as i64;
-        if self.characteristic(base + 1).is_none() {
+        if self.characteristic(request_iid(zone)).is_none() {
             return Vec::new();
         }
         let mut changed = Vec::new();
-        self.car_sets(base + 1, Value::str(url), &mut changed);
-        self.car_sets(base + 2, Value::Bool(!url.is_empty()), &mut changed);
+        self.request_in_zone(zone, url, &mut changed);
         update_notify(changed).into_iter().collect()
     }
 
+    fn request_in_zone(&mut self, zone: usize, url: &str, changed: &mut Vec<(Value, Value)>) {
+        let iid = request_iid(zone);
+        self.car_sets(iid, Value::str(url), changed);
+        self.car_sets(iid + 1, Value::Bool(!url.is_empty()), changed);
+    }
+
     pub fn with_engines(mut self, engines: Engines) -> Self {
+        let electric = engines
+            .electric
+            .then(|| [electric_engine(), high_voltage_battery(), charging()]);
+        let any = engines.combustion.is_some() || engines.electric;
         let added: Vec<Accessory> = engines
             .combustion
             .map(combustion_engine)
             .into_iter()
-            .chain(engines.electric.then(electric_engine))
+            .chain(electric.into_iter().flatten())
+            .chain(any.then(|| ui_control(engines)))
             .collect();
         self.values.extend(initial_values(&added));
         self.accessories.extend(added);
@@ -832,8 +915,8 @@ impl VehicleState {
             .values
             .get(&NOW_PLAYING_SOURCE)
             .and_then(Value::as_str)
-            .and_then(RadioBand::named)
-            .unwrap_or_default();
+            .and_then(Source::named)
+            .unwrap_or(self.last_source);
         let mut answered = Vec::new();
         let mut refused = Vec::new();
         for (key, parameters) in commands {
@@ -860,16 +943,17 @@ impl VehicleState {
             }
             println!("[cpVehicle] phone pressed {name} {}", shown(parameters));
             let text = |k| parameters.get(k).and_then(Value::as_str);
-            let band = text("sourceIdentifier").map_or(Some(heard), RadioBand::named);
+            let source = text("sourceIdentifier").map_or(Some(heard), Source::named);
+            let band = source.and_then(Source::band);
             let khz = parameters
                 .get("frequency")
                 .and_then(Value::as_int)
                 .and_then(|n| u32::try_from(n).ok());
             let command = match name {
-                "play" => Some(RadioCommand::Play),
-                "pause" => Some(RadioCommand::Pause),
-                "nextItem" => Some(RadioCommand::Next),
-                "previousItem" => Some(RadioCommand::Previous),
+                "play" => source.map(RadioCommand::Play),
+                "pause" => source.map(RadioCommand::Pause),
+                "nextItem" => source.map(RadioCommand::Next),
+                "previousItem" => source.map(RadioCommand::Previous),
                 "tuneToIdentifier" => band
                     .zip(text("identifier"))
                     .map(|(b, id)| RadioCommand::Tune(b, id.to_string())),
@@ -877,7 +961,7 @@ impl VehicleState {
                     khz.map(RadioCommand::TuneFrequency)
                 }
                 "changeMediaSource" => text("identifier")
-                    .and_then(RadioBand::named)
+                    .and_then(Source::named)
                     .map(RadioCommand::Source),
                 _ => None,
             };
@@ -927,32 +1011,44 @@ impl VehicleState {
         );
         let current =
             |source: &RadioSource| Value::String(source.current.clone().unwrap_or_default());
-        let dab_off = !radio.available || radio.dab.stations.is_empty();
-        let state = if radio.playing { PLAYING } else { PAUSED };
+        let dab_off = !radio.dab.available || radio.dab.stations.is_empty();
+        let state = if radio.selected && radio.playing {
+            PLAYING
+        } else {
+            PAUSED
+        };
+        self.last_source = radio.source;
         let mut changed = Vec::new();
         self.car_sets(RADIO_DISABLED, Value::Bool(dab_off), &mut changed);
         self.car_sets(RADIO_ITEMS, items(&radio.dab, RadioBand::Dab), &mut changed);
         self.car_sets(RADIO_ITEM_IMAGES, images, &mut changed);
         self.car_sets(RADIO_CURRENT_ITEM, current(&radio.dab), &mut changed);
-        self.car_sets(FM_DISABLED, Value::Bool(!radio.available), &mut changed);
+        self.car_sets(FM_DISABLED, Value::Bool(!radio.fm.available), &mut changed);
         self.car_sets(FM_ITEMS, items(&radio.fm, RadioBand::Fm), &mut changed);
         self.car_sets(FM_CURRENT_ITEM, current(&radio.fm), &mut changed);
         if let Some(khz) = radio.frequency {
             self.car_sets(FM_FREQUENCY, Value::Int(i64::from(khz)), &mut changed);
         }
-        self.car_sets(
-            NOW_PLAYING_SOURCE,
-            Value::str(radio.band.source()),
-            &mut changed,
-        );
-        self.car_sets(NOW_PLAYING_TITLE, Value::str(&radio.title), &mut changed);
-        self.car_sets(NOW_PLAYING_ARTIST, Value::str(&radio.artist), &mut changed);
-        self.car_sets(NOW_PLAYING_ALBUM, Value::str(&radio.album), &mut changed);
-        self.car_sets(
-            NOW_PLAYING_ARTWORK,
-            Value::Data(radio.artwork.clone()),
-            &mut changed,
-        );
+        for (source, service, _, _) in PLAYER_SOURCES {
+            let on = match source {
+                Source::Cd => radio.cd,
+                Source::Aux => radio.aux,
+                Source::Usb => radio.usb,
+                _ => radio.media,
+            };
+            self.car_sets(service + SOURCE_DISABLED, Value::Bool(!on), &mut changed);
+        }
+        let shown = |text: &str| Value::str(if radio.selected { text } else { "" });
+        self.car_sets(NOW_PLAYING_SOURCE, shown(radio.source.id()), &mut changed);
+        self.car_sets(NOW_PLAYING_TITLE, shown(&radio.title), &mut changed);
+        self.car_sets(NOW_PLAYING_ARTIST, shown(&radio.artist), &mut changed);
+        self.car_sets(NOW_PLAYING_ALBUM, shown(&radio.album), &mut changed);
+        let artwork = if radio.selected {
+            radio.artwork.clone()
+        } else {
+            Vec::new()
+        };
+        self.car_sets(NOW_PLAYING_ARTWORK, Value::Data(artwork), &mut changed);
         self.car_sets(PLAYBACK_STATE, Value::Int(state), &mut changed);
         update_notify(changed).into_iter().collect()
     }
@@ -1167,6 +1263,181 @@ impl VehicleState {
         if let Some(rpm) = num("rpm") {
             given.push((ENGINE_RPM, rpm.into()));
         }
+        if let Some(kph) = num("speedKph").map(|k| k.max(0.0)) {
+            given.push((SPEED, kph.into()));
+            given.push((SPEED + 1, (kph / KM_PER_MILE).into()));
+        }
+        if let Some(c) = num("coolantC") {
+            given.push((COOLANT, c.into()));
+            given.push((COOLANT + 5, temperature_state(c, COOLANT_MARKERS).into()));
+        }
+        if let Some(rpm) = num("rpm") {
+            let redline = self.values.get(&RPM_REDLINE_IID).and_then(Value::as_int);
+            let past = redline.is_some_and(|r| rpm >= r as f64);
+            let state = if past { RPM_REDLINE } else { NORMAL };
+            given.push((RPM_STATE, state.into()));
+        }
+        if let Some(pct) = num("fuelPct") {
+            given.push((FUEL_STATE, level_state(pct).into()));
+        }
+        if let Some(pct) = num("batteryPct") {
+            given.push((BATTERY_LEVEL, pct.into()));
+            given.push((BATTERY_LEVEL + 2, level_state(pct).into()));
+        }
+        if let Some(c) = num("batteryTempC") {
+            given.push((BATTERY_TEMPERATURE, c.into()));
+            given.push((
+                BATTERY_TEMPERATURE + 5,
+                temperature_state(c, BATTERY_MARKERS).into(),
+            ));
+        }
+        if let Some(km) = num("rangeElectricKm").map(|km| km.max(0.0)) {
+            given.push((BATTERY_RANGE.km, km.into()));
+            given.push((BATTERY_RANGE.km + 1, (km / KM_PER_MILE).into()));
+            given.push((BATTERY_RANGE.km + 2, false.into()));
+        }
+        let powers = [
+            ("powerKw", ENGINE_POWER),
+            ("powerMinKw", ENGINE_POWER + 1),
+            ("powerMaxKw", ENGINE_POWER + 2),
+            ("powerAvailableMinKw", ENGINE_POWER + 3),
+            ("powerAvailableMaxKw", ENGINE_POWER + 4),
+            ("chargeKw", CHARGE_POWER),
+        ];
+        for (key, iid) in powers {
+            if let Some(kw) = num(key) {
+                given.push((iid, kw.into()));
+            }
+        }
+        let named = |key: &str, names: &[&str]| {
+            let name = gauges.get(key)?.as_str()?;
+            names.iter().position(|n| *n == name)
+        };
+        if let Some(n) = named("powerState", &POWER_STATES) {
+            given.push((ENGINE_POWER + 5, n.into()));
+        }
+        if let Some(n) = named("cruiseState", &CRUISE) {
+            given.push((TARGET_SPEED + 2, n.into()));
+        }
+        if let Some(kph) = num("cruiseSpeedKph").map(|k| k.max(0.0)) {
+            given.push((TARGET_SPEED, kph.into()));
+            given.push((TARGET_SPEED + 1, (kph / KM_PER_MILE).into()));
+        }
+        if let Some(n) = named("driveMode", &DRIVE_MODES) {
+            given.push((DRIVE_MODE, n.into()));
+            given.push((DRIVE_MODE + 2, false.into()));
+        }
+        if let Some(n) = named("gearShift", &["down", "none", "up"]) {
+            given.push((GEAR_SHIFT, (n as i64 - 1).into()));
+        }
+        if let Some(n) = named("laneKeepAlert", &["none", "left", "right"]) {
+            given.push((LANE_KEEP, i64::from(n == 1).into()));
+            given.push((LANE_KEEP + 1, i64::from(n == 2).into()));
+        }
+        if let Some(port) = gauges.get("chargePort").and_then(serde_json::Value::as_str)
+            && let Some((_, side)) = PORT_SIDES.iter().find(|(name, _)| *name == port)
+        {
+            given.push((CHARGE_PORT, (*side).into()));
+        }
+        let numbers = [
+            ("proximityRearLeft", PROXIMITY),
+            ("proximityRearRight", PROXIMITY + 1),
+            ("ambientC", EXTERIOR),
+        ];
+        for (key, iid) in numbers {
+            if let Some(n) = num(key) {
+                given.push((iid, n.into()));
+            }
+        }
+        if let Some(icy) = gauges.get("icy").and_then(serde_json::Value::as_bool) {
+            given.push((EXTERIOR + 1, i64::from(icy).into()));
+        }
+        for (key, iid) in [
+            ("speedLimiter", TARGET_SPEED + 3),
+            ("secondarySpeed", SECONDARY_SPEED),
+        ] {
+            if let Some(on) = gauges.get(key).filter(|v| v.is_boolean()) {
+                given.push((iid, on.clone()));
+            }
+        }
+        if let Some(gear) = gauges.get("gear") {
+            self.signals.gear = gear.clone();
+        }
+        if let Some(on) = gauges.get("reverse").and_then(serde_json::Value::as_bool) {
+            self.signals.reverse = on;
+        }
+        if (gauges.contains_key("gear") || gauges.contains_key("reverse"))
+            && let Some((mode, position)) = transmission(&self.signals.gear, self.signals.reverse)
+        {
+            given.push((TRANSMISSION, mode.into()));
+            given.push((TRANSMISSION + 1, position.into()));
+        }
+        let units = match gauges.get("units").and_then(serde_json::Value::as_str) {
+            Some("metric") => Some(METRIC),
+            Some("imperial") => Some(IMPERIAL),
+            _ => None,
+        };
+        for (n, unit) in units.into_iter().flatten().enumerate() {
+            given.push((DISPLAY_UNITS + n as i64, unit.into()));
+        }
+        match gauges
+            .get("temperatureUnit")
+            .and_then(serde_json::Value::as_str)
+        {
+            Some("c") => given.push((TEMPERATURE_UNIT, CELSIUS.into())),
+            Some("f") => given.push((TEMPERATURE_UNIT, FAHRENHEIT.into())),
+            _ => {}
+        }
+        if let Some(turn) = gauges.get("turnSignal").and_then(serde_json::Value::as_str) {
+            self.signals.turn = Some(turn.to_string());
+        }
+        if let Some(on) = gauges.get("hazards").and_then(serde_json::Value::as_bool) {
+            self.signals.hazards = on;
+        }
+        if gauges.contains_key("turnSignal") || gauges.contains_key("hazards") {
+            let turn = self.signals.turn.as_deref();
+            let hazards = self.signals.hazards;
+            let signal = |on: bool| if on { SIGNAL_ON } else { SIGNAL_OFF };
+            given.push((TURN_SIGNALS, signal(hazards || turn == Some("left")).into()));
+            given.push((
+                TURN_SIGNALS + 1,
+                signal(hazards || turn == Some("right")).into(),
+            ));
+        }
+        if let Some(doors) = gauges.get("doors").and_then(serde_json::Value::as_object) {
+            for (n, (name, _)) in CLOSURES.iter().enumerate() {
+                if let Some(open) = doors.get(*name).and_then(serde_json::Value::as_bool) {
+                    given.push((latch_iid(n), (open != LATCHED).into()));
+                }
+            }
+        }
+        if let Some(belts) = gauges
+            .get("seatBelts")
+            .and_then(serde_json::Value::as_object)
+        {
+            for (n, (name, _)) in BELTS.iter().enumerate() {
+                if let Some(buckled) = belts.get(*name).and_then(serde_json::Value::as_bool) {
+                    let iid = buckle_iid(n);
+                    let (lock, belt) = if buckled {
+                        (LOCKED, BELT_OK)
+                    } else {
+                        (UNLOCKED, BELT_WARNING)
+                    };
+                    given.push((iid, lock.into()));
+                    given.push((iid + 1, belt.into()));
+                }
+            }
+        }
+        if let Some(on) = gauges
+            .get("telltales")
+            .and_then(|t| t.get("tyrePressure"))
+            .and_then(serde_json::Value::as_bool)
+        {
+            self.signals.tyre_warning = on;
+        }
+        if let Some(on) = gauges.get("charging").and_then(serde_json::Value::as_bool) {
+            self.signals.charging = on;
+        }
         let ranges: [(&str, &[Distance]); 2] = [
             ("rangeKm", &[FUEL_RANGE, REMAINING_RANGE]),
             ("odometerKm", &[ODOMETER]),
@@ -1210,6 +1481,11 @@ impl VehicleState {
                 self.car_sets(iid, v, &mut changed);
             }
         }
+        if let Some(language) = gauges.get("language").and_then(serde_json::Value::as_str)
+            && !language.is_empty()
+        {
+            self.car_sets(LANGUAGE, Value::str(language), &mut changed);
+        }
         if self
             .values
             .get(&VOLUME)
@@ -1218,7 +1494,39 @@ impl VehicleState {
         {
             self.car_sets(MUTE, Value::Bool(false), &mut changed);
         }
+        self.follow_popover(&mut changed);
         update_notify(changed).into_iter().collect()
+    }
+
+    fn follow_popover(&mut self, changed: &mut Vec<(Value, Value)>) {
+        if self.characteristic(POPOVER_ELEMENT + 1).is_none() {
+            return;
+        }
+        let open_closure = (0..CLOSURES.len())
+            .any(|n| self.values.get(&latch_iid(n)) == Some(&Value::Bool(!LATCHED)));
+        let wanted = [
+            (open_closure, BODY_POPOVER),
+            (self.signals.tyre_warning, TIRES_POPOVER),
+            (self.signals.charging, CHARGING_POPOVER),
+        ]
+        .into_iter()
+        .find_map(|(on, url)| on.then_some(url));
+        if wanted == self.popover {
+            return;
+        }
+        self.popover = wanted;
+        let url = match wanted {
+            Some(url) => {
+                println!("[cpVehicle] car opens the popover {url}");
+                self.car_sets(POPOVER_ELEMENT + 1, Value::str(url), changed);
+                url.to_string()
+            }
+            None => {
+                println!("[cpVehicle] car releases the popover");
+                self.zone_content.clone()
+            }
+        };
+        self.request_in_zone(POPOVER_ZONE, &url, changed);
     }
 }
 

@@ -19,6 +19,13 @@ pub enum ToCore {
     Path { path: String },
     Spectrum { on: bool },
     LinkSpeed { on: bool },
+    Blur(Blur),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Blur {
+    pub screen: Screen,
+    pub band: Option<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,6 +54,9 @@ pub enum FromCore {
     },
     OpenPage {
         path: String,
+    },
+    Key {
+        name: String,
     },
 }
 
@@ -94,12 +104,26 @@ pub enum Action {
     ConnectDevice {
         id: String,
     },
+    AnswerPairing {
+        id: u32,
+        accept: bool,
+    },
     NextDevice,
     SelectClusterLayout {
         layout: String,
     },
     StepClusterLayout {
         by: i32,
+    },
+    SetDate {
+        year: i32,
+        month: i32,
+        day: i32,
+    },
+    SetTime {
+        hour: i32,
+        minute: i32,
+        second: i32,
     },
     MoveClusterLayout {
         layout: String,
@@ -154,6 +178,32 @@ pub enum Action {
     },
     FmResume,
     PhoneResume,
+    LineResume,
+    LinePause,
+    CdResume,
+    CdPause,
+    CdTrack {
+        track: u32,
+    },
+    CdSeek {
+        ms: u32,
+    },
+    CdShuffle,
+    CdRepeat,
+    CdEject,
+    FilesOpen {
+        path: String,
+    },
+    FilesPlay {
+        path: String,
+    },
+    FilesResume,
+    FilesPause,
+    FilesSeek {
+        ms: u32,
+    },
+    FilesShuffle,
+    FilesRepeat,
     FmFavorite {
         khz: u32,
         favorite: bool,
@@ -309,6 +359,17 @@ mod tests {
         let wire = json!({ "kind": "projectionArea", "screen": "main", "x": 680, "y": 80, "width": 1240, "height": 640 });
         assert_eq!(serde_json::to_value(&area).unwrap(), wire);
         assert_eq!(serde_json::from_value::<Action>(wire).unwrap(), area);
+    }
+
+    #[test]
+    fn a_blur_band_names_its_screen() {
+        let ask = ToCore::Blur(Blur {
+            screen: Screen::Cluster,
+            band: Some([0.0, 0.6, 1.0, 0.4]),
+        });
+        let wire = json!({ "type": "blur", "screen": "cluster", "band": [0.0, 0.6, 1.0, 0.4] });
+        assert_eq!(serde_json::to_value(&ask).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<ToCore>(wire).unwrap(), ask);
     }
 
     #[test]

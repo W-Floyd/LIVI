@@ -4,8 +4,8 @@
 
 use super::video;
 use crate::settings::node::{
-    Choice, Condition, CustomPage, Label, Node, OnPick, OptionSource, OptionValue, Radio, Screen,
-    Shown, choice, number_choice,
+    Choice, ClockPart, Condition, CustomPage, Label, Node, OnPick, OptionSource, OptionValue,
+    Radio, Screen, Shown, choice, number_choice,
 };
 
 const MIN_HEIGHT: f64 = 200.0;
@@ -40,6 +40,15 @@ fn auto_connector_option() -> Choice {
     )
 }
 
+fn rotations() -> Vec<Choice> {
+    vec![
+        number_choice("0°", 0.0),
+        number_choice("90°", 90.0),
+        number_choice("180°", 180.0),
+        number_choice("270°", 270.0),
+    ]
+}
+
 fn touch_page(screen: Screen) -> Node {
     Node::route(
         "touch",
@@ -51,14 +60,26 @@ fn touch_page(screen: Screen) -> Node {
         )],
     )
     .icon("touch")
-    .disabled(Condition::DisplaysNotSettable)
+    .hidden(Condition::DisplaysNotSettable)
 }
 
 fn display_rows(screen: Screen) -> Vec<Node> {
-    let (connector_path, mode_path) = match screen {
-        Screen::Main => ("displayConnector.main", "displayMode.main"),
-        Screen::Cluster => ("displayConnector.cluster", "displayMode.cluster"),
-        Screen::Aux => ("displayConnector.aux", "displayMode.aux"),
+    let (connector_path, mode_path, rotation_path) = match screen {
+        Screen::Main => (
+            "displayConnector.main",
+            "displayMode.main",
+            "displayRotation.main",
+        ),
+        Screen::Cluster => (
+            "displayConnector.cluster",
+            "displayMode.cluster",
+            "displayRotation.cluster",
+        ),
+        Screen::Aux => (
+            "displayConnector.aux",
+            "displayMode.aux",
+            "displayRotation.aux",
+        ),
     };
     vec![
         Node::select(
@@ -69,7 +90,7 @@ fn display_rows(screen: Screen) -> Vec<Node> {
         .icon("displayConnector")
         .display_value()
         .options_from(OptionSource::Connectors)
-        .read_only(Condition::DisplaysNotSettable)
+        .hidden(Condition::DisplaysNotSettable)
         .page(Label::new("settings.displayConnector", "Connector")),
         Node::select(
             Label::new("settings.displayMode", "Display Mode"),
@@ -79,8 +100,17 @@ fn display_rows(screen: Screen) -> Vec<Node> {
         .icon("displayMode")
         .display_value()
         .options_from(OptionSource::DisplayModes(screen))
-        .read_only(Condition::DisplaysNotSettable)
+        .hidden(Condition::DisplaysNotSettable)
         .page(Label::new("settings.displayMode", "Display Mode")),
+        Node::select(
+            Label::new("settings.cameraRotation", "Rotation"),
+            rotation_path,
+            rotations(),
+        )
+        .icon("displayRotation")
+        .display_value()
+        .hidden(Condition::DisplaysNotSettable)
+        .page(Label::new("settings.cameraRotation", "Rotation")),
     ]
 }
 
@@ -95,7 +125,7 @@ fn screen_size(
 ) -> Node {
     Node::number(Label::new(key, text), path)
         .icon(icon)
-        .disabled(Condition::DisplaysSettable)
+        .hidden(Condition::DisplaysSettable)
         .range(Some(min), Some(max), Some(1.0))
         .display_value()
         .page(Label::new(key, title))
@@ -127,7 +157,7 @@ fn window_size_page(width: Node, height: Node) -> Node {
         vec![width, height],
     )
     .icon("windowSize")
-    .disabled(Condition::DisplaysSettable)
+    .hidden(Condition::DisplaysSettable)
 }
 
 fn view_area_page(screen: Screen) -> Node {
@@ -261,7 +291,7 @@ fn connections() -> Node {
                         "wifiDedicatedInterface",
                     )
                     .icon("dedicatedInterface")
-                    .disabled(Condition::NotLinux),
+                    .hidden(Condition::NotLinux),
                     Node::custom(
                         Label::new("settings.wifiLinkSpeed", "Link Speed"),
                         "wifiInterface",
@@ -280,6 +310,11 @@ fn connections() -> Node {
             .options_from(OptionSource::BtAdapters)
             .on_pick(OnPick::SwitchDongleOn(Radio::Bt))
             .page(Label::new("settings.btAdapter", "Bluetooth Interface")),
+            Node::checkbox(
+                Label::new("settings.pairingEnabled", "Allow Pairing"),
+                "pairingEnabled",
+            )
+            .icon("btInterface"),
             Node::checkbox(
                 Label::new("settings.wirelessAaEnabled", "Wireless Android Auto"),
                 "wirelessAaEnabled",
@@ -434,6 +469,27 @@ fn screen_settings() -> Node {
     .icon("screenSettings")
 }
 
+fn media_sources() -> Node {
+    Node::route(
+        "sources",
+        Label::new("settings.mediaSources", "Sources"),
+        vec![
+            Node::checkbox(Label::new("media.phoneSource", "Phone"), "sourcePhone")
+                .icon("wirelessCp"),
+            Node::checkbox(Label::new("media.dabSource", "DAB+"), "sourceDab").icon("dab"),
+            Node::checkbox(Label::new("media.fmSource", "FM"), "sourceFm").icon("dab"),
+            Node::checkbox(Label::new("media.lineSource", "AUX"), "lineIn")
+                .icon("audioInput")
+                .hidden(Condition::Matches(&[("lineInDevice", &[""])])),
+            Node::checkbox(Label::new("media.cdSource", "CD"), "sourceCd").icon("sourceCd"),
+            Node::checkbox(Label::new("media.usbSource", "USB"), "sourceUsb").icon("sourceUsb"),
+            Node::checkbox(Label::new("media.localMedia", "Local"), "sourceLocal")
+                .icon("sourceLocal"),
+        ],
+    )
+    .icon("mediaSources")
+}
+
 fn tab_settings() -> Node {
     Node::route(
         "tabSettings",
@@ -463,7 +519,11 @@ fn tab_settings() -> Node {
             Node::route(
                 "media",
                 Label::new("settings.media", "Media"),
-                screens("media.main", "media.cluster", "media.aux"),
+                [
+                    vec![media_sources()],
+                    screens("media.main", "media.cluster", "media.aux"),
+                ]
+                .concat(),
             )
             .icon("media"),
             Node::route(
@@ -487,12 +547,7 @@ fn tab_settings() -> Node {
                         Node::select(
                             Label::new("settings.cameraRotation", "Rotation"),
                             "cameraRotation",
-                            vec![
-                                number_choice("0°", 0.0),
-                                number_choice("90°", 90.0),
-                                number_choice("180°", 180.0),
-                                number_choice("270°", 270.0),
-                            ],
+                            rotations(),
                         )
                         .icon("cameraRotation")
                         .display_value()
@@ -533,6 +588,8 @@ fn key_bindings() -> Node {
             binding("settings.cycleSession", "Cycle Session", "cycleSession"),
             binding("settings.clusterLayout", "Cluster Layout", "clusterLayout"),
             binding("settings.clusterView", "Cluster View", "clusterContent"),
+            binding("settings.zoomIn", "Map Zoom In", "zoomIn"),
+            binding("settings.zoomOut", "Map Zoom Out", "zoomOut"),
             binding("settings.playPause", "Play/Pause", "playPause"),
             binding("settings.play", "Play", "play"),
             binding("settings.pause", "Pause", "pause"),
@@ -577,12 +634,6 @@ fn mfi() -> Node {
         "mfi",
         Label::new("settings.mfi", "MFi"),
         vec![
-            Node::number(Label::new("settings.i2cBus", "I2C Bus"), "carPlayMfiI2cBus")
-                .icon("i2cBus")
-                .range(Some(0.0), Some(20.0), Some(1.0))
-                .default_number(2.0)
-                .display_value()
-                .page(Label::new("settings.i2cBus", "I2C Bus")),
             Node::number(
                 Label::new("settings.mfiPowerGpio", "Power Pin"),
                 "carPlayMfiPowerGpio",
@@ -592,6 +643,7 @@ fn mfi() -> Node {
             .default_number(-1.0)
             .display_value()
             .shown(Shown::DashIfNegative)
+            .hidden(Condition::MfiOnBoard)
             .page(Label::new("settings.mfiPowerGpio", "Power Pin")),
             Node::route(
                 "mfi-certificate",
@@ -628,6 +680,9 @@ fn gps() -> Node {
                     number_choice("38400", 38400.0),
                     number_choice("57600", 57600.0),
                     number_choice("115200", 115200.0),
+                    number_choice("230400", 230400.0),
+                    number_choice("460800", 460800.0),
+                    number_choice("921600", 921600.0),
                 ],
             )
             .icon("gpsBaudRate")
@@ -656,41 +711,6 @@ fn gps() -> Node {
     )
     .icon("gps")
 }
-
-const LANGUAGES: [(&str, &str, &str); 32] = [
-    ("cs", "Čeština", "Czech"),
-    ("da", "Dansk", "Danish"),
-    ("de", "Deutsch", "German"),
-    ("et", "Eesti", "Estonian"),
-    ("en", "English", "English"),
-    ("es", "Español", "Spanish"),
-    ("fr", "Français", "French"),
-    ("ga", "Gaeilge", "Irish"),
-    ("hr", "Hrvatski", "Croatian"),
-    ("it", "Italiano", "Italian"),
-    ("lv", "Latviešu", "Latvian"),
-    ("lt", "Lietuvių", "Lithuanian"),
-    ("hu", "Magyar", "Hungarian"),
-    ("mt", "Malti", "Maltese"),
-    ("nl", "Nederlands", "Dutch"),
-    ("pl", "Polski", "Polish"),
-    ("pt", "Português", "Portuguese"),
-    ("ro", "Română", "Romanian"),
-    ("sk", "Slovenčina", "Slovak"),
-    ("sl", "Slovenščina", "Slovenian"),
-    ("fi", "Suomi", "Finnish"),
-    ("sv", "Svenska", "Swedish"),
-    ("el", "Ελληνικά", "Greek"),
-    ("bg", "Български", "Bulgarian"),
-    ("uk", "Українська", "Ukrainian"),
-    ("he", "עברית", "Hebrew"),
-    ("ar", "العربية", "Arabic"),
-    ("hi", "हिन्दी", "Hindi"),
-    ("th", "ไทย", "Thai"),
-    ("ja", "日本語", "Japanese"),
-    ("zh", "简体中文", "Chinese"),
-    ("ko", "한국어", "Korean"),
-];
 
 pub fn schema() -> Node {
     Node::route(
@@ -725,41 +745,53 @@ pub fn schema() -> Node {
             Node::number(Label::new("settings.uiZoom", "UI Zoom"), "uiZoomPercent")
                 .icon("uiZoom")
                 .display_value()
-                .range(Some(50.0), Some(200.0), Some(10.0))
+                .range(Some(50.0), Some(300.0), Some(10.0))
                 .shown(Shown::Suffix("%"))
                 .page(Label::new("settings.uiZoom", "UI Zoom")),
             Node::select(
                 Label::new("settings.language", "Language"),
                 "language",
-                LANGUAGES
+                crate::i18n::LOCALES
                     .iter()
-                    .filter(|(code, _, _)| crate::i18n::translated(code))
-                    .map(|&(code, name, english)| {
-                        let label = Label::native(name, crate::i18n::script(code), english);
-                        choice(label, OptionValue::Text(code))
+                    .map(|l| {
+                        let label = Label::native(l.name, l.script, l.english);
+                        choice(label, OptionValue::Text(l.code))
                     })
                     .collect(),
             )
             .icon("language")
             .display_value()
             .page(Label::new("settings.language", "Language")),
+            Node::route(
+                "dateTime",
+                Label::new("settings.dateTime", "Date & Time"),
+                vec![
+                    Node::clock(Label::new("settings.date", "Date"), "date", ClockPart::Date)
+                        .display_value(),
+                    Node::clock(Label::new("settings.time", "Time"), "time", ClockPart::Time)
+                        .display_value(),
+                ],
+            )
+            .icon("dateTime")
+            .hidden(Condition::NotLinux),
             mfi(),
             crate::settings::schemas::dab::schema(),
             crate::settings::schemas::dab::fm_schema(),
+            Node::route(
+                "cd",
+                Label::new("media.cdSource", "CD"),
+                vec![
+                    Node::checkbox(
+                        Label::new("media.cdOnline", "Look up CD info online"),
+                        "cdOnline",
+                    )
+                    .icon("wifi"),
+                ],
+            )
+            .icon("sourceCd")
+            .hidden(Condition::NotLinux),
             gps(),
         ],
     )
     .icon("general")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_language_list_matches_the_locales() {
-        let listed = LANGUAGES.map(|(code, _, _)| code);
-        let locales = crate::i18n::LOCALES.map(|(code, _, _)| code);
-        assert_eq!(listed, locales);
-    }
 }

@@ -28,6 +28,10 @@ on:
         description: "Build imx6ul_bcm4354 (armv7, static-musl, mainline kernel)"
         type: boolean
         default: true
+      imx6ul_88w8987:
+        description: "Build imx6ul_88w8987 (armv7, static-musl, mainline kernel)"
+        type: boolean
+        default: true
       bindshells:
         description: "Rebuild the provisioner bind-shells (armv7, riscv32)"
         type: boolean
@@ -89,7 +93,7 @@ jobs:
           dd if=/dev/zero bs=1 count=1024 >> "$TOP/out/livi-link-v821b-mtd3.bin"
 
       - name: Run pack-bundle
-        run: bash scripts/livi-link/common/pack-bundle.sh scripts/livi-link/riscv/v821b
+        run: bash scripts/firmware/pack-bundle.sh scripts/livi-link/riscv/v821b
 
       - name: Verify bundle structure
         shell: bash
@@ -117,6 +121,7 @@ jobs:
           IMX6UL_RTL8822CS: ${{ inputs.imx6ul_rtl8822cs }}
           IMX6UL_RTL8822BS: ${{ inputs.imx6ul_rtl8822bs }}
           IMX6UL_BCM4354: ${{ inputs.imx6ul_bcm4354 }}
+          IMX6UL_88W8987: ${{ inputs.imx6ul_88w8987 }}
         run: |
           set -euo pipefail
           arr=()
@@ -126,6 +131,7 @@ jobs:
           [[ "$IMX6UL_RTL8822CS" == "true" ]] && arr+=('"imx6ul_rtl8822cs"')
           [[ "$IMX6UL_RTL8822BS" == "true" ]] && arr+=('"imx6ul_rtl8822bs"')
           [[ "$IMX6UL_BCM4354" == "true" ]] && arr+=('"imx6ul_bcm4354"')
+          [[ "$IMX6UL_88W8987" == "true" ]] && arr+=('"imx6ul_88w8987"')
           {
             printf 'matrix={"target":[%s]}\n' "$(IFS=,; echo "${arr[*]}")"
             printf 'any=%s\n' "$(IFS=,; echo "${arr[*]}")"
@@ -158,7 +164,7 @@ jobs:
 
       - name: Build
         shell: bash
-        run: bash scripts/livi-link/common/bindshell/build.sh "${{ matrix.arch }}" "$ASSET_DIR/${{ matrix.arch }}"
+        run: bash scripts/livi-link/bindshell/build.sh "${{ matrix.arch }}" "$ASSET_DIR/${{ matrix.arch }}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -195,25 +201,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export LIVI_BUILD="${GITHUB_SHA::8}"
-          source scripts/livi-link/version.sh
+          export LIVI_BUILD="${GITHUB_SHA::7}"
+          source scripts/firmware/version.sh
           echo "LIVI_VERSION=$LIVI_VERSION" >> "$GITHUB_ENV"
           echo "LIVI_BUILD=$LIVI_BUILD" >> "$GITHUB_ENV"
 
-      # Sources and firmware survive a failed run, the scripts take what still matches its hash.
+      # The scripts take what still matches its hash.
       - name: Restore downloads
         id: downloads
         uses: actions/cache/restore@v6
         with:
           path: |
-            build/${{ matrix.target }}/userspace/src/*.tar.*
-            build/${{ matrix.target }}/linux-*.tar.xz
-            build/${{ matrix.target }}/sha256sums.asc
             build/${{ matrix.target }}/wireless-regdb-*.tar.xz
             build/${{ matrix.target }}/firmware
             build/${{ matrix.target }}/radxa-aic8800
           key: livi-link-dl-${{ matrix.target }}-${{ hashFiles('scripts/livi-link/**') }}
           restore-keys: livi-link-dl-${{ matrix.target }}-
+
+      - name: Restore firmware sources
+        id: sources
+        uses: ./.github/actions/firmware-sources/restore
+        with:
+          top: ${{ github.workspace }}/build/${{ matrix.target }}
 
       - name: Install Rust
         shell: bash
@@ -262,7 +271,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          nightly=$(<scripts/livi-link/common/rust-nightly)
+          nightly=$(<scripts/livi-link/rust-nightly)
           "$HOME/.cargo/bin/rustup" toolchain install "$nightly" --profile minimal --component rust-src
           "$HOME/.cargo/bin/rustc" "+$nightly" --version
 
@@ -272,7 +281,7 @@ jobs:
         uses: ./.github/actions/cargo-cache/restore
         with:
           name: livi-link-riscv32
-          toolchain: scripts/livi-link/common/rust-nightly
+          toolchain: scripts/livi-link/rust-nightly
 
       - name: Build v821b firmware bundle
         if: matrix.target == 'v821b_aic8800d80'
@@ -283,15 +292,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$TOP"
-          bash scripts/livi-link/common/build-userspace.sh "$BOARD_DIR"
+          bash scripts/firmware/build-userspace.sh "$BOARD_DIR"
           bash "$BOARD_DIR/build.sh"
-          bash scripts/livi-link/common/build-rootfs.sh "$BOARD_DIR"
-          bash scripts/livi-link/common/pack-bundle.sh "$BOARD_DIR"
+          bash scripts/firmware/build-rootfs.sh "$BOARD_DIR"
+          bash scripts/firmware/pack-bundle.sh "$BOARD_DIR"
 
           BUNDLE=$(source "$BOARD_DIR/board.sh" && echo "$BUNDLE")
           mkdir -p "assets/livi-link/${{ matrix.target }}"
           cp "$BUNDLE" "assets/livi-link/${{ matrix.target }}/"
-          source scripts/livi-link/version.sh
+          source scripts/firmware/version.sh
           livi_firmware_json "assets/livi-link/${{ matrix.target }}/$(basename "$BUNDLE")"
 
       - name: Install arm-linux-gnueabihf cross toolchain (armv7)
@@ -324,25 +333,28 @@ jobs:
           set -euo pipefail
           if [[ $TARGET == imx6ul_* ]]; then export RADIO=${TARGET#imx6ul_}; fi
           mkdir -p "$TOP"
-          bash scripts/livi-link/common/build-userspace.sh "$BOARD_DIR"
+          bash scripts/firmware/build-userspace.sh "$BOARD_DIR"
           bash "$BOARD_DIR/build.sh"
-          bash scripts/livi-link/common/build-rootfs.sh "$BOARD_DIR"
-          bash scripts/livi-link/common/pack-bundle.sh "$BOARD_DIR"
+          bash scripts/firmware/build-rootfs.sh "$BOARD_DIR"
+          bash scripts/firmware/pack-bundle.sh "$BOARD_DIR"
 
           BUNDLE=$(source "$BOARD_DIR/board.sh" && echo "$BUNDLE")
           mkdir -p "assets/livi-link/${{ matrix.target }}"
           cp "$BUNDLE" "assets/livi-link/${{ matrix.target }}/"
-          source scripts/livi-link/version.sh
+          source scripts/firmware/version.sh
           livi_firmware_json "assets/livi-link/${{ matrix.target }}/$(basename "$BUNDLE")"
 
+      - name: Save firmware sources
+        uses: ./.github/actions/firmware-sources/save
+        with:
+          top: ${{ github.workspace }}/build/${{ matrix.target }}
+          files: ${{ steps.sources.outputs.files }}
+
       - name: Save downloads
-        if: always() && steps.downloads.outputs.cache-hit != 'true'
+        if: steps.downloads.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
-            build/${{ matrix.target }}/userspace/src/*.tar.*
-            build/${{ matrix.target }}/linux-*.tar.xz
-            build/${{ matrix.target }}/sha256sums.asc
             build/${{ matrix.target }}/wireless-regdb-*.tar.xz
             build/${{ matrix.target }}/firmware
             build/${{ matrix.target }}/radxa-aic8800
@@ -426,6 +438,14 @@ jobs:
           name: imx6ul_bcm4354
           path: assets/livi-link/imx6ul_bcm4354
 
+      - name: Download imx6ul_88w8987 artifact
+        continue-on-error: true
+        if: contains(needs.targets.outputs.any, 'imx6ul_88w8987')
+        uses: actions/download-artifact@v8
+        with:
+          name: imx6ul_88w8987
+          path: assets/livi-link/imx6ul_88w8987
+
       - name: Download bind-shell artifacts
         if: inputs.bindshells
         uses: actions/download-artifact@v8
@@ -451,7 +471,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LIVI_BUILD: ${{ github.sha }}
-        run: LIVI_BUILD="${LIVI_BUILD::8}" sh scripts/assets.sh publish provision provision
+        run: LIVI_BUILD="${LIVI_BUILD::7}" sh scripts/assets.sh publish provision provision
 
       - name: Commit and push
         shell: bash
@@ -484,75 +504,13 @@ jobs:
           git commit -m "$msg"
           git push
 
-      # Pages reads each channel's manifests from livi-link-<channel>; a run replaces only what it built.
-      # The release channel starts over from the latest LIVI release's manifests once that is newer.
       - name: Publish on GitHub Pages
         if: inputs.pages != 'none'
-        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUILT: ${{ needs.targets.outputs.any }}
           CHANNELS: ${{ inputs.pages == 'release' && 'nightly release' || 'nightly' }}
-        run: |
-          set -euo pipefail
-          repo=$GITHUB_REPOSITORY
-          here=$(git rev-parse HEAD)
-          targets=$(tr -d '"' <<<"$BUILT" | tr , ' ')
-          tag='' published=''
-          if latest=$(gh api "repos/$repo/releases/latest" -q '.tag_name + " " + .published_at' 2>/dev/null); then
-            read -r tag published <<<"$latest"
-          fi
-
-          seed() {
-            git -C "$1" rm -rq --ignore-unmatch .
-            for p in assets/livi-link assets/livi-link-provision; do
-              git -C "$1" checkout "$2" -- "$p" 2>/dev/null || true
-            done
-          }
-
-          changed=
-          for channel in $CHANNELS; do
-            branch=livi-link-$channel
-            work=$RUNNER_TEMP/$branch
-            base=
-            if git fetch -q --depth 1 origin "$branch" 2>/dev/null; then
-              git worktree add -q -B "$branch" "$work" FETCH_HEAD
-              if [ "$channel" = release ] && [ -n "$tag" ]; then
-                head=$(gh api "repos/$repo/commits/$branch" -q .commit.committer.date)
-                [[ "$head" > "$published" ]] || base=tag
-              fi
-            else
-              git worktree add -q --orphan -b "$branch" "$work"
-              base=here
-              [ "$channel" = release ] && [ -n "$tag" ] && base=tag
-            fi
-            case $base in
-              here) seed "$work" "$here" ;;
-              tag)
-                git fetch -q --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
-                seed "$work" "refs/tags/$tag" ;;
-            esac
-
-            for t in $targets; do
-              [ -f "assets/livi-link/$t/firmware.json" ] || continue
-              mkdir -p "$work/assets/livi-link/$t"
-              cp "assets/livi-link/$t/firmware.json" "$work/assets/livi-link/$t/"
-            done
-            if compgen -G 'provision/livi-link-provision-*' >/dev/null; then
-              mkdir -p "$work/assets/livi-link-provision"
-              cp assets/livi-link-provision/*.json "$work/assets/livi-link-provision/"
-            fi
-
-            git -C "$work" add -A .
-            if git -C "$work" diff --cached --quiet; then
-              echo "$channel on Pages already has these files"
-              continue
-            fi
-            git -C "$work" commit -qm "chore(livi-link): $channel from ${GITHUB_REF_NAME} (${GITHUB_SHA::8})"
-            git -C "$work" push -q origin "$branch"
-            changed=1
-          done
-          [ -z "$changed" ] || gh workflow run pages.yml --repo "$repo" --ref main
+        run: bash scripts/pages-channel.sh livi-link "$CHANNELS" "$(echo "$BUILT" | tr -d '"' | tr , ' ')"
 
   tool:
     name: Build the provisioning tool (${{ matrix.name }})
@@ -636,6 +594,14 @@ jobs:
         with:
           name: imx6ul_bcm4354
           path: assets/livi-link/imx6ul_bcm4354
+
+      - name: Take the imx6ul_88w8987 firmware bundle from this run
+        continue-on-error: true
+        if: contains(needs.targets.outputs.any, 'imx6ul_88w8987')
+        uses: actions/download-artifact@v8
+        with:
+          name: imx6ul_88w8987
+          path: assets/livi-link/imx6ul_88w8987
 
       # Without a rebuild the committed bind-shells in the checkout are embedded.
       - name: Take the bind-shells from this run

@@ -95,8 +95,7 @@ pub async fn run(
                 "[core] camera {} on, rotation {} mirror {}",
                 order.device, order.rotation, order.mirror
             );
-            let (plane, turn) = (plane.clone(), plane.turn());
-            tokio::spawn(async move { plane.open(turn, &order).await });
+            plane.open(&order);
         }
         shown = next;
     }
@@ -138,6 +137,7 @@ mod tests {
             },
             sessions: Default::default(),
             now_playing: Default::default(),
+            audio: None,
             video_playback: None,
             telemetry: Default::default(),
             navigation: Default::default(),
@@ -151,6 +151,11 @@ mod tests {
             cluster: Default::default(),
             dab: Default::default(),
             fm: Default::default(),
+            line: Default::default(),
+            cd: Default::default(),
+            files: Default::default(),
+            library: Default::default(),
+            interaction: None,
             cameras,
             mfi: Default::default(),
             config,

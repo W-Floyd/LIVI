@@ -109,40 +109,34 @@ impl Drop for PowerLine {
 
 pub struct I2cCoprocessor {
     file: fs::File,
+    bus: u32,
     addr: u16,
     protocol_major: Option<u8>,
     _power: Option<PowerLine>,
 }
 
 impl I2cCoprocessor {
-    pub fn open(bus: u32, power_gpio: i32) -> Result<Self, MfiError> {
+    /// Probing writes only register addresses, so other chips on the buses get no data.
+    pub fn open(power_gpio: i32) -> Result<Self, MfiError> {
         let power = match u32::try_from(power_gpio) {
             Ok(gpio) => Some(PowerLine::on(gpio)?),
             Err(_) => None,
         };
-        let bus_path = format!("/dev/i2c-{bus}");
-        let addr = match (Self::probe(&bus_path), &power) {
+        let not_found = || MfiError::NoChip {
+            probed: DEV_ADDR_CANDIDATES.to_vec(),
+        };
+        let mut chip = match (Self::scan(), &power) {
+            (Some(chip), _) => chip,
             // A chip held in reset for long (a Mobis head unit's stock system
             // leaves it so) has answered only after a second cycle.
-            (Err(MfiError::NoChip { .. }), Some(line)) => {
+            (None, Some(line)) => {
                 line.cycle()
                     .map_err(|e| MfiError::Io(format!("power gpio {power_gpio}: {e}")))?;
-                Self::probe(&bus_path)?
+                Self::scan().ok_or_else(not_found)?
             }
-            (result, _) => result?,
+            (None, None) => return Err(not_found()),
         };
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&bus_path)
-            .map_err(|e| MfiError::Io(format!("open {bus_path}: {e}")))?;
-        set_slave(&file, addr)?;
-        let mut chip = Self {
-            file,
-            addr,
-            protocol_major: None,
-            _power: power,
-        };
+        chip._power = power;
         chip.protocol_major = chip.read_reg(REG_PROTOCOL_MAJOR, 1).ok().map(|v| v[0]);
         Ok(chip)
     }
@@ -151,29 +145,73 @@ impl I2cCoprocessor {
         self.addr
     }
 
-    fn probe(bus_path: &str) -> Result<u16, MfiError> {
+    pub fn bus(&self) -> u32 {
+        self.bus
+    }
+
+    fn scan() -> Option<Self> {
+        let mut buses: Vec<u32> = fs::read_dir("/dev")
+            .ok()?
+            .filter_map(|e| {
+                e.ok()?
+                    .file_name()
+                    .to_str()?
+                    .strip_prefix("i2c-")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        buses.sort_unstable();
+        buses.into_iter().find_map(|bus| {
+            let mut file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(format!("/dev/i2c-{bus}"))
+                .ok()?;
+            let mut skip = Vec::new();
+            while let Some(addr) = Self::probe(&file, &skip) {
+                let mut chip = Self {
+                    file,
+                    bus,
+                    addr,
+                    protocol_major: None,
+                    _power: None,
+                };
+                if set_slave(&chip.file, addr).is_ok() && chip.holds_certificate() {
+                    return Some(chip);
+                }
+                println!("[mfi] i2c-{bus} addr=0x{addr:02X} answers but holds no certificate");
+                file = chip.file;
+                skip.push(addr);
+            }
+            None
+        })
+    }
+
+    /// A sleeping chip NACKs the first access and wakes from it, so each bus gets a few rounds.
+    fn probe(mut file: &fs::File, skip: &[u16]) -> Option<u16> {
         let deadline = Instant::now() + PROBE_TIMEOUT;
         while Instant::now() < deadline {
             for cand in DEV_ADDR_CANDIDATES {
-                let Ok(mut f) = fs::OpenOptions::new().read(true).write(true).open(bus_path) else {
-                    continue;
-                };
-                if set_slave(&f, cand).is_err() {
-                    continue;
-                }
-                if f.write_all(&[REG_DEVICE_VERSION]).is_err() {
+                if skip.contains(&cand) {
                     continue;
                 }
                 let mut buf = [0u8; 1];
-                if f.read_exact(&mut buf).is_ok() {
-                    return Ok(cand);
+                if set_slave(file, cand).is_ok() && file.read_exact(&mut buf).is_ok() {
+                    return Some(cand);
                 }
             }
             sleep(BUSY_RETRY);
         }
-        Err(MfiError::NoChip {
-            probed: DEV_ADDR_CANDIDATES.to_vec(),
-        })
+        None
+    }
+
+    fn holds_certificate(&mut self) -> bool {
+        let Ok(size) = self.read_len(REG_CERT_LENGTH) else {
+            return false;
+        };
+        self.read_reg(REG_CERT_DATA, 4)
+            .is_ok_and(|head| der_fits(&head, size))
     }
 
     fn retry(

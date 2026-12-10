@@ -5,9 +5,12 @@
 use crate::checksum::crc32;
 
 pub const MAGIC: &[u8; 4] = b"LFWB";
+pub const HOLD: &str = "/tmp/livi/flashing";
 const VERSION: u8 = 1;
 const HEADER_LEN: usize = 8;
 const DESC_LEN: usize = 12;
+const TARGET: &[u8; 4] = b"LFWT";
+const MODULES: &[u8; 4] = b"LFWM";
 
 pub fn pack(images: &[(u8, &[u8])]) -> Vec<u8> {
     let payload: usize = images.iter().map(|(_, data)| data.len()).sum();
@@ -30,6 +33,35 @@ pub fn pack(images: &[(u8, &[u8])]) -> Vec<u8> {
 }
 
 pub fn unpack(bytes: &[u8]) -> Result<Vec<(u8, &[u8])>, String> {
+    split(bytes).map(|(images, _)| images)
+}
+
+/// The target the bundle was built for, from the trailer after the images: "LFWT" | length:u8 | name.
+/// Readers from before the trailer stop at the last image and never see it.
+pub fn target(bytes: &[u8]) -> Option<&str> {
+    trailer(bytes, TARGET)
+}
+
+pub fn modules(bytes: &[u8]) -> Vec<&str> {
+    trailer(bytes, MODULES).map_or_else(Vec::new, |ids| ids.split(',').collect())
+}
+
+fn trailer<'a>(bytes: &'a [u8], tag: &[u8; 4]) -> Option<&'a str> {
+    let (_, mut tail) = split(bytes).ok()?;
+    while let Some((head, rest)) = tail.split_first_chunk::<4>() {
+        let (&len, rest) = rest.split_first()?;
+        let (value, rest) = rest.split_at_checked(usize::from(len))?;
+        if head == tag {
+            return std::str::from_utf8(value).ok();
+        }
+        tail = rest;
+    }
+    None
+}
+
+type Split<'a> = (Vec<(u8, &'a [u8])>, &'a [u8]);
+
+fn split(bytes: &[u8]) -> Result<Split<'_>, String> {
     if bytes.len() < HEADER_LEN || &bytes[..4] != MAGIC {
         return Err("not an LFWB bundle".into());
     }
@@ -55,7 +87,7 @@ pub fn unpack(bytes: &[u8]) -> Result<Vec<(u8, &[u8])>, String> {
         images.push((typ, data));
         rest = tail;
     }
-    Ok(images)
+    Ok((images, rest))
 }
 
 pub fn image<'a>(images: &[(u8, &'a [u8])], typ: u8) -> Option<&'a [u8]> {
@@ -90,5 +122,30 @@ mod tests {
         let mut huge = pack(&[(3, &[1, 2, 3, 4])]);
         huge[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(unpack(&huge).is_err(), "length past the end");
+    }
+
+    #[test]
+    fn the_target_trailer_is_read_and_ignored_by_unpack() {
+        let plain = pack(&[(3, &[1, 2, 3, 4])]);
+        assert_eq!(target(&plain), None);
+        let mut tagged = plain.clone();
+        tagged.extend_from_slice(b"LFWT\x09f133b_xfh");
+        assert_eq!(target(&tagged), Some("f133b_xfh"));
+        assert_eq!(unpack(&tagged).unwrap(), unpack(&plain).unwrap());
+        tagged.pop();
+        assert_eq!(target(&tagged), None, "cut short");
+    }
+
+    #[test]
+    fn the_module_ids_follow_the_target() {
+        let mut bundle = pack(&[(3, &[1, 2, 3, 4])]);
+        bundle.extend_from_slice(b"LFWT\x0eimx6ul_88w8987");
+        assert!(modules(&bundle).is_empty());
+        bundle.extend_from_slice(b"LFWM\x0d0x9149,0x9141");
+        assert_eq!(target(&bundle), Some("imx6ul_88w8987"));
+        assert_eq!(modules(&bundle), ["0x9149", "0x9141"]);
+        bundle.pop();
+        assert!(modules(&bundle).is_empty(), "cut short");
+        assert_eq!(target(&bundle), Some("imx6ul_88w8987"));
     }
 }

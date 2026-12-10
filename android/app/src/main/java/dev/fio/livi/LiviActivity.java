@@ -13,8 +13,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageInstaller;
+import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -33,6 +35,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import java.io.File;
 import java.io.FileInputStream;
@@ -55,16 +58,24 @@ public class LiviActivity extends NativeActivity {
     private static final int PICK_REQUEST = 3;
     private static final String INSTALLED = "dev.fio.livi.INSTALLED";
 
+    private static final SparseArray<double[]> OPEN_PLANES = new SparseArray<>();
+    private static final AtomicInteger LAST_PLANE = new AtomicInteger();
+
     private final SparseArray<SurfaceView> planes = new SparseArray<>();
-    private final AtomicInteger lastPlane = new AtomicInteger();
     private FrameLayout stage;
+    private volatile boolean kiosk;
+    private LiviMedia mediaSession;
 
     static {
         System.loadLibrary("gstreamer_android");
         System.loadLibrary("livi");
     }
 
-    private static native void key(int scancode, boolean down, boolean repeat);
+    private static native void key(int keycode, int scancode, int typed, boolean down, boolean repeat);
+
+    static native void media(int control);
+
+    static native void telemetry(String json);
 
     private static native void surface(int plane, Surface surface);
 
@@ -91,11 +102,23 @@ public class LiviActivity extends NativeActivity {
         screen(width, height, width / metrics.xdpi * MM_PER_INCH, height / metrics.ydpi * MM_PER_INCH);
         bluetoothAddress(LiviBluetooth.address(this));
         super.onCreate(state);
+        LiviNight.start(this);
         getWindow().setFormat(PixelFormat.TRANSLUCENT);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         List<String> wanted = new ArrayList<>(Arrays.asList(LiviBluetooth.PERMISSIONS));
         wanted.addAll(Arrays.asList(LiviHotspot.PERMISSIONS));
+        for (String permission : LiviLocation.PERMISSIONS) {
+            if (!wanted.contains(permission)) {
+                wanted.add(permission);
+            }
+        }
         wanted.add(Manifest.permission.RECORD_AUDIO);
+        wanted.addAll(Arrays.asList(LiviMedia.PERMISSIONS));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+            wanted.add(Manifest.permission.ACCESS_LOCAL_NETWORK);
+        }
         requestPermissions(wanted.toArray(new String[0]), PERMISSIONS_REQUEST);
+        LiviLocation.start(this);
         stage = new FrameLayout(this);
         stage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             for (int i = 0; i < planes.size(); i++) {
@@ -104,43 +127,69 @@ public class LiviActivity extends NativeActivity {
         });
         addContentView(stage, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        for (int i = 0; i < OPEN_PLANES.size(); i++) {
+            addPlane(OPEN_PLANES.keyAt(i), OPEN_PLANES.valueAt(i));
+        }
+        mediaSession = new LiviMedia(this);
+        LiviPlayback.start(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        LiviLocation.stop();
+        LiviNight.stop();
+        if (mediaSession != null) {
+            mediaSession.release();
+        }
+        super.onDestroy();
     }
 
     private int plane(int rank) {
-        int id = lastPlane.incrementAndGet();
+        int id = LAST_PLANE.incrementAndGet();
         runOnUiThread(() -> {
-            SurfaceView view = new SurfaceView(this);
-            view.setTag(new double[] {rank, 0, 0, 0, 0, 0, 0});
-            view.setZOrderMediaOverlay(rank > 0);
-            view.getHolder().addCallback(new SurfaceHolder.Callback() {
-                @Override
-                public void surfaceCreated(SurfaceHolder holder) {
-                    reveal(view);
-                }
-
-                @Override
-                public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-                    surface(id, holder.getSurface());
-                }
-
-                @Override
-                public void surfaceDestroyed(SurfaceHolder holder) {
-                    surface(id, null);
-                }
-            });
-            int at = 0;
-            while (at < stage.getChildCount() && ((double[]) stage.getChildAt(at).getTag())[0] <= rank) {
-                at++;
-            }
-            stage.addView(view, at, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            planes.put(id, view);
+            double[] at = {rank, 0, 0, 0, 0, 0, 0, 1};
+            OPEN_PLANES.put(id, at);
+            addPlane(id, at);
         });
         return id;
     }
 
+    private void addPlane(int id, double[] at) {
+        SurfaceView view = new SurfaceView(this);
+        view.setTag(at);
+        view.setAlpha((float) at[7]);
+        view.setZOrderMediaOverlay(at[0] > 0);
+        view.getHolder().addCallback(new SurfaceHolder.Callback() {
+            @Override
+            public void surfaceCreated(SurfaceHolder holder) {
+                reveal(view);
+            }
+
+            @Override
+            public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+                surface(id, holder.getSurface());
+            }
+
+            @Override
+            public void surfaceDestroyed(SurfaceHolder holder) {
+                surface(id, null);
+            }
+        });
+        int index = 0;
+        while (index < stage.getChildCount() && ((double[]) stage.getChildAt(index).getTag())[0] <= at[0]) {
+            index++;
+        }
+        stage.addView(view, index, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        planes.put(id, view);
+    }
+
     private void planeShown(int id, boolean shown) {
         runOnUiThread(() -> {
+            double[] at = OPEN_PLANES.get(id);
+            if (at != null) {
+                at[7] = shown ? 1 : 0;
+            }
             SurfaceView view = planes.get(id);
             if (view != null) {
                 view.setAlpha(shown ? 1f : 0f);
@@ -158,23 +207,26 @@ public class LiviActivity extends NativeActivity {
 
     private void planePlace(int id, double cropL, double cropT, double visW, double visH, double tierW, double tierH) {
         runOnUiThread(() -> {
-            SurfaceView view = planes.get(id);
-            if (view == null) {
+            double[] at = OPEN_PLANES.get(id);
+            if (at == null) {
                 return;
             }
-            double[] at = (double[]) view.getTag();
             at[1] = cropL;
             at[2] = cropT;
             at[3] = visW;
             at[4] = visH;
             at[5] = tierW;
             at[6] = tierH;
-            place(view);
+            SurfaceView view = planes.get(id);
+            if (view != null) {
+                place(view);
+            }
         });
     }
 
     private void planeGone(int id) {
         runOnUiThread(() -> {
+            OPEN_PLANES.remove(id);
             SurfaceView view = planes.get(id);
             if (view != null) {
                 planes.remove(id);
@@ -218,23 +270,76 @@ public class LiviActivity extends NativeActivity {
     }
 
     private void kiosk(boolean on) {
+        kiosk = on;
+        runOnUiThread(this::applyKiosk);
+    }
+
+    private void mediaState(boolean playing, boolean audible) {
         runOnUiThread(() -> {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                getWindow().getDecorView().setSystemUiVisibility(on
-                        ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                                | View.SYSTEM_UI_FLAG_FULLSCREEN
-                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        : 0);
-                return;
-            }
-            WindowInsetsController bars = getWindow().getInsetsController();
-            bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            if (on) {
-                bars.hide(WindowInsets.Type.systemBars());
-            } else {
-                bars.show(WindowInsets.Type.systemBars());
+            if (mediaSession != null) {
+                mediaSession.setPlaying(playing, audible);
             }
         });
+    }
+
+    private void nowPlaying(String title, String artist, String album, long durationMs, byte[] art, int width, int height) {
+        runOnUiThread(() -> {
+            if (mediaSession != null) {
+                mediaSession.setMetadata(title, artist, album, durationMs, art, width, height);
+            }
+        });
+    }
+
+    private void projection(int kind) {
+        runOnUiThread(() -> LiviFytKeys.follow(this, kind));
+    }
+
+    void wheel(int keyCode) {
+        runOnUiThread(() -> {
+            key(keyCode, 0, 0, true, false);
+            key(keyCode, 0, 0, false, false);
+        });
+    }
+
+    private float volume() {
+        AudioManager audio = getSystemService(AudioManager.class);
+        int max = audio == null ? 0 : audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        return max > 0 ? (float) audio.getStreamVolume(AudioManager.STREAM_MUSIC) / max : -1f;
+    }
+
+    private void setVolume(float level) {
+        AudioManager audio = getSystemService(AudioManager.class);
+        if (audio != null) {
+            int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(level * max), 0);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && kiosk) {
+            applyKiosk();
+        }
+    }
+
+    private void applyKiosk() {
+        boolean on = kiosk;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            getWindow().getDecorView().setSystemUiVisibility(on
+                    ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    : 0);
+            return;
+        }
+        WindowInsetsController bars = getWindow().getInsetsController();
+        bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        if (on) {
+            bars.hide(WindowInsets.Type.systemBars());
+        } else {
+            bars.show(WindowInsets.Type.systemBars());
+        }
     }
 
     private void exit(boolean restart) {
@@ -298,11 +403,21 @@ public class LiviActivity extends NativeActivity {
     }
 
     private void pick() {
-        runOnUiThread(() -> startActivityForResult(
-                new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("*/*"),
-                PICK_REQUEST));
+        runOnUiThread(() -> {
+            if (!open(Intent.ACTION_OPEN_DOCUMENT) && !open(Intent.ACTION_GET_CONTENT)) {
+                Log.w("livi", "[pick] no file picker installed");
+            }
+        });
+    }
+
+    private boolean open(String action) {
+        try {
+            startActivityForResult(
+                    new Intent(action).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_REQUEST);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            return false;
+        }
     }
 
     @Override
@@ -352,6 +467,9 @@ public class LiviActivity extends NativeActivity {
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if (request == PERMISSIONS_REQUEST) {
+            LiviLocation.start(this);
+        }
         if (request != PERMISSIONS_REQUEST || Settings.canDrawOverlays(this)) {
             return;
         }
@@ -369,13 +487,29 @@ public class LiviActivity extends NativeActivity {
     }
 
     @Override
+    public void finish() {
+        moveTaskToBack(true);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        LiviNight.follow(config);
+    }
+
+    @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int action = event.getAction();
         if (system(event.getKeyCode())
                 || (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP)) {
             return super.dispatchKeyEvent(event);
         }
-        key(event.getScanCode(), action == KeyEvent.ACTION_DOWN, event.getRepeatCount() > 0);
+        key(
+                event.getKeyCode(),
+                event.getScanCode(),
+                event.getUnicodeChar(),
+                action == KeyEvent.ACTION_DOWN,
+                event.getRepeatCount() > 0);
         return true;
     }
 }

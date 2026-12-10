@@ -4,7 +4,9 @@
 
 mod bindings;
 mod car;
+pub mod clock;
 mod devices;
+pub mod eq;
 pub mod files;
 mod gps;
 pub mod icon;
@@ -19,7 +21,7 @@ use serde_json::Value;
 use crate::i18n::Strings;
 use crate::icons::settings_icon;
 use crate::settings::node::CustomPage;
-use crate::settings::view::{Dialog, Facts, Row, RowKind};
+use crate::settings::view::{Facts, Row, RowKind};
 
 pub use bindings::{binding_row, key_label, set_binding};
 pub use devices::devices;
@@ -30,6 +32,7 @@ pub(crate) const DASH: &str = "—";
 #[derive(Debug, Clone, PartialEq)]
 pub enum Watch {
     LinkSpeed,
+    Clock,
     Act(Action),
 }
 
@@ -37,9 +40,10 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
     Some(match page {
         CustomPage::DabReceiver => radio::receiver(&radio::dab(state), t),
         CustomPage::DabStations => radio::stations(&radio::dab(state), t),
-        CustomPage::FmReceiver => radio::fm_receiver(&radio::dab(state), &radio::fm(state), t),
+        CustomPage::FmReceiver => radio::fm_receiver(&radio::fm(state), t),
         CustomPage::FmStations => radio::fm_stations(&radio::fm(state), t),
         CustomPage::About => system::about(t, facts),
+        CustomPage::AudioInfo => system::audio(state, t),
         CustomPage::SoftwareUpdate => system::update(state, t, facts),
         CustomPage::Restart | CustomPage::Reboot | CustomPage::PowerOff => Vec::new(),
         CustomPage::WifiLinkInfo => system::link_speed(state, t),
@@ -51,15 +55,15 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
         CustomPage::IconUploader => icon::rows(state, t),
         CustomPage::MfiCertificate => mfi::rows(state, t),
         CustomPage::Touch(screen) => touch::rows(screen, state, t),
+        CustomPage::EqCurve => eq::curve(state, eq::Dots::Off),
+        CustomPage::EqFilterCurve => eq::curve(state, eq::Dots::Picked),
+        CustomPage::EqFiltersCurve => eq::curve(state, eq::Dots::All),
+        CustomPage::EqFilter => eq::filter(state, t),
+        CustomPage::EqFilters => eq::filters(state, t),
+        CustomPage::EqProfile => eq::profile(state, t),
+        CustomPage::EqProfiles => eq::profiles(state, t),
         _ => return None,
     })
-}
-
-pub fn dialog(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Option<Dialog> {
-    match page {
-        CustomPage::SoftwareUpdate => system::update_dialog(state, t, facts),
-        _ => None,
-    }
 }
 
 pub fn watch(page: CustomPage) -> Option<Watch> {

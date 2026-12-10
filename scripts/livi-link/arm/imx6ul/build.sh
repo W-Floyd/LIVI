@@ -2,8 +2,8 @@
 # LIVI-Link i.MX6ULL dongle kernel for the module RADIO names (board.sh): zImage with the initramfs
 # built in and our DTB appended, which the provisioner stages for the vendor U-Boot (dongle arm
 # imx6ul kernel <image> --write), and the Bluetooth modules and livid for the rootfs.
-# Order: ../../common/build-userspace.sh <this dir>, build.sh, ../../common/build-rootfs.sh <this dir>,
-# ../../common/pack-bundle.sh <this dir>.
+# Order: ../../../firmware/build-userspace.sh <this dir>, build.sh, ../../../firmware/build-rootfs.sh <this dir>,
+# ../../../firmware/pack-bundle.sh <this dir>.
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/board.sh"
@@ -17,7 +17,7 @@ done
 fetch_kernel
 fetch_firmware
 
-log "apply kernel patches (bus clocks on the ULL, USB gadget without BSV wait, no charger detection, MX25L128 without SFDP, mwifiex AP receive rate)"
+log "apply kernel patches (bus clocks on the ULL, USB gadget without BSV wait, no charger detection, MX25L128 quad from SFDP, mwifiex AP receive rate)"
 apply_patches "$HERE/kernel-patches" "$KDIR"
 
 log "install the board DTS with the $RADIO part"
@@ -48,7 +48,7 @@ make ARCH=arm allnoconfig >/dev/null
 # The module's Wi-Fi driver is built in, the Wi-Fi AP is one of the two ways in. Its Bluetooth
 # driver is a module in the rootfs.
 case $RADIO in
-  iw416)
+  iw416 | 88w8987)
     RADIO_CONFIG=(--enable WLAN_VENDOR_MARVELL --enable MWIFIEX --enable MWIFIEX_SDIO --module BT_NXPUART)
     RADIO_BUILTIN=(MWIFIEX_SDIO)
     RADIO_MODULES=(BT_NXPUART)
@@ -274,4 +274,4 @@ log "zImage $(stat -c%s "$ZIMAGE") B + DTB $(stat -c%s "$DTB") B = $SIZE B of $K
 (( SIZE <= KERNEL_MAX )) || { log "image is $((SIZE - KERNEL_MAX)) B too large for the vendor U-Boot"; exit 6; }
 log "done: $KERNEL_IMG"
 
-build_livid
+LIVID_FEATURES=imx6ul build_livid

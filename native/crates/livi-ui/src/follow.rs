@@ -4,8 +4,9 @@
 
 use std::collections::BTreeSet;
 
-use livi_core_proto::state::{Front, Protocol, State, VideoPlayback};
+use livi_core_proto::state::{Cd, Files, Front, Line, Protocol, State, VideoPlayback};
 use livi_ui_model::shell::{Look, look};
+use livi_ui_model::sources::{Source, sources};
 
 use crate::PhoneState;
 use crate::dashboard_ui::{DashReader, DashView};
@@ -17,6 +18,10 @@ use livi_ui_model::overlay;
 pub enum Update {
     Media(MediaView),
     Radio(Box<Radios>),
+    Line(Line),
+    Cd(Cd),
+    Files(Box<Files>),
+    Sources(Vec<Source>),
     Dash(Box<DashView>),
     DashOn(livi_core_proto::state::Screen, Box<DashView>),
     Secondary(Vec<livi_ui_model::dashboard::screens::Secondary>),
@@ -24,12 +29,14 @@ pub enum Update {
     Phone(PhoneState),
     Look(Look),
     Kiosk(bool),
+    Silent(bool),
     #[cfg(target_os = "macos")]
     Shape(u32, u32),
     Settings,
     Spectrum(Vec<f32>),
     Open(String),
-    Volume(f64),
+    Key(String),
+    Volume(livi_ui_model::overlay::Level),
     PhoneName(String),
     Camera(bool),
     MainMask(Option<Mask>),
@@ -37,7 +44,13 @@ pub enum Update {
     Fonts(Vec<String>),
     Video(Option<VideoPlayback>),
     Mirrored(bool),
+    Projection(Option<Protocol>),
     Held(bool),
+    ScreenMm(Option<(u32, u32)>),
+    Ask(
+        Option<livi_core_proto::state::Interaction>,
+        Box<livi_core_proto::state::Update>,
+    ),
 }
 
 #[derive(Default)]
@@ -45,8 +58,13 @@ pub struct Follow {
     media: MediaReader,
     front: Option<Front>,
     phone: Option<PhoneState>,
+    line: Option<Line>,
+    cd: Option<Cd>,
+    files: Option<Files>,
+    sources: Option<Vec<Source>>,
     look: Option<Look>,
     kiosk: Option<bool>,
+    silent: Option<bool>,
     #[cfg(target_os = "macos")]
     shape: Option<(u32, u32)>,
     dash: DashReader,
@@ -60,7 +78,13 @@ pub struct Follow {
     fonts: Option<Vec<String>>,
     video: Option<Option<VideoPlayback>>,
     mirrored: Option<bool>,
+    projection: Option<Option<Protocol>>,
     held: Option<bool>,
+    screen_mm: Option<Option<(u32, u32)>>,
+    ask: Option<(
+        Option<livi_core_proto::state::Interaction>,
+        livi_core_proto::state::Update,
+    )>,
 }
 
 impl Follow {
@@ -87,6 +111,25 @@ impl Follow {
         {
             out.push(Update::Radio(Box::new(r)));
         }
+        if hit("line") && self.line.as_ref() != Some(&state.line) {
+            self.line = Some(state.line.clone());
+            out.push(Update::Line(state.line.clone()));
+        }
+        if hit("cd") && self.cd.as_ref() != Some(&state.cd) {
+            self.cd = Some(state.cd.clone());
+            out.push(Update::Cd(state.cd.clone()));
+        }
+        if hit("files") && self.files.as_ref() != Some(&state.files) {
+            self.files = Some(state.files.clone());
+            out.push(Update::Files(Box::new(state.files.clone())));
+        }
+        if hit("library") || hit("config") || hit("dab") || hit("line") {
+            let now = sources(state);
+            if self.sources.as_ref() != Some(&now) {
+                self.sources = Some(now.clone());
+                out.push(Update::Sources(now));
+            }
+        }
         if hit("sessions") {
             let phone = if state.sessions.active.is_none() {
                 PhoneState::None
@@ -104,10 +147,22 @@ impl Follow {
                 self.mirrored = Some(mirrored);
                 out.push(Update::Mirrored(mirrored));
             }
+            let projection = state.sessions.active;
+            if self.projection != Some(projection) {
+                self.projection = Some(projection);
+                out.push(Update::Projection(projection));
+            }
             let held = state.sessions.held;
             if self.held != Some(held) {
                 self.held = Some(held);
                 out.push(Update::Held(held));
+            }
+        }
+        if hit("interaction") || hit("update") {
+            let ask = (state.interaction.clone(), state.update.clone());
+            if self.ask.as_ref() != Some(&ask) {
+                out.push(Update::Ask(ask.0.clone(), Box::new(ask.1.clone())));
+                self.ask = Some(ask);
             }
         }
         if hit("front") {
@@ -132,6 +187,11 @@ impl Follow {
             if self.kiosk != Some(kiosk) {
                 self.kiosk = Some(kiosk);
                 out.push(Update::Kiosk(kiosk));
+            }
+            let silent = state.config.disable_audio_output;
+            if self.silent != Some(silent) {
+                self.silent = Some(silent);
+                out.push(Update::Silent(silent));
             }
             #[cfg(target_os = "macos")]
             {
@@ -194,10 +254,16 @@ impl Follow {
             }
         }
         if hit("system") {
+            crate::clock::set_offset(state.system.utc_offset_minutes);
             let fonts = state.system.fonts.clone();
             if self.fonts.as_ref() != Some(&fonts) {
                 self.fonts = Some(fonts.clone());
                 out.push(Update::Fonts(fonts));
+            }
+            let mm = state.system.screen_mm;
+            if self.screen_mm != Some(mm) {
+                self.screen_mm = Some(mm);
+                out.push(Update::ScreenMm(mm));
             }
         }
         if hit("cameras") {
@@ -210,7 +276,7 @@ impl Follow {
         {
             out.push(Update::Settings);
         }
-        if hit("config")
+        if (hit("config") || hit("system"))
             && let Some(level) = self.volume.update(state)
         {
             out.push(Update::Volume(level));

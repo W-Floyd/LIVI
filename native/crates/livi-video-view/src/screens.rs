@@ -31,6 +31,7 @@ mod window {
             kw: f64,
             kh: f64,
         );
+        fn livi_set_blur(ui: usize, x: f64, y: f64, w: f64, h: f64);
     }
 
     pub fn area(window: usize, area: Option<super::Area>) {
@@ -38,6 +39,12 @@ mod window {
         let ([cx, cy, cw, ch], [kx, ky, kw, kh]) = (a.clip, a.content);
         // SAFETY: window is the UI window's NSView or 0, which is ignored.
         unsafe { livi_set_video_area(window, area.is_some(), cx, cy, cw, ch, kx, ky, kw, kh) };
+    }
+
+    pub fn blur(window: usize, band: Option<[f64; 4]>) {
+        let [x, y, w, h] = band.unwrap_or_default();
+        // SAFETY: window is the UI window's NSView or 0, which is ignored.
+        unsafe { livi_set_blur(window, x, y, w, h) };
     }
 
     pub fn backdrop(window: usize, [r, g, b]: [f64; 3]) {
@@ -50,7 +57,17 @@ mod window {
         unsafe { livi_prepare_window(window) };
     }
 
-    pub fn curves(window: usize, rgb: &[f32]) {
+    const CURVE_POINTS: usize = 256;
+
+    pub fn correct(window: usize, correction: super::Correction) {
+        let rgb: Vec<f32> = if correction.neutral() {
+            Vec::new()
+        } else {
+            let [r, g, b] = correction.curves(CURVE_POINTS);
+            (0..CURVE_POINTS)
+                .flat_map(|i| [r[i] as f32, g[i] as f32, b[i] as f32])
+                .collect()
+        };
         let count = i32::try_from(rgb.len() / 3).unwrap_or(0);
         let rgb = if count == 0 {
             std::ptr::null()
@@ -62,15 +79,19 @@ mod window {
     }
 }
 
-#[cfg(in_process)]
+#[cfg(not(target_os = "macos"))]
 mod window {
     pub fn backdrop(_window: usize, _rgb: [f64; 3]) {}
 
     pub fn prepare(_window: usize) {}
 
-    pub fn curves(_window: usize, _rgb: &[f32]) {}
-
     pub fn area(_window: usize, _area: Option<super::Area>) {}
+
+    pub fn blur(_window: usize, _band: Option<[f64; 4]>) {}
+
+    pub fn correct(window: usize, correction: super::Correction) {
+        livi_video_player::correct(window, correction);
+    }
 }
 
 /// Where a screen's planes show in its window, for a UI that lays the picture out itself:
@@ -93,19 +114,8 @@ pub struct Plane {
     pub region: Region,
 }
 
-const CURVE_POINTS: usize = 256;
-
 fn correct(window: usize, v: [f64; 5]) {
-    let correction = Correction::from_line(v);
-    if correction.neutral() {
-        window::curves(window, &[]);
-        return;
-    }
-    let [r, g, b] = correction.curves(CURVE_POINTS);
-    let rgb: Vec<f32> = (0..CURVE_POINTS)
-        .flat_map(|i| [r[i] as f32, g[i] as f32, b[i] as f32])
-        .collect();
-    window::curves(window, &rgb);
+    window::correct(window, Correction::from_line(v));
 }
 
 pub trait View: Send + Sync {
@@ -198,6 +208,7 @@ struct Screens {
     drawn: HashMap<u32, Drawn>,
     gamma: Option<[f64; 5]>,
     backdrop: Option<[u8; 3]>,
+    blur: HashMap<String, [f64; 4]>,
 }
 
 static SCREENS: LazyLock<Mutex<Screens>> = LazyLock::new(Mutex::default);
@@ -213,7 +224,6 @@ fn paint(window: usize, [r, g, b]: [u8; 3]) {
 
 pub fn apply(cmd: Command) -> Option<String> {
     match cmd {
-        Command::Claim(tag) => return Some(format!("bound {tag}\n")),
         Command::Place { tag, region, .. } => on_main(|| {
             let mut s = screens();
             s.placements.entry(tag.clone()).or_default().region = region;
@@ -235,9 +245,25 @@ pub fn apply(cmd: Command) -> Option<String> {
             s.backdrop = Some(rgb);
             s.windows.values().for_each(|&w| paint(w, rgb));
         }),
+        Command::Blur { role, band } => {
+            on_main(|| {
+                let mut s = screens();
+                match band {
+                    Some(b) => s.blur.insert(role.clone(), b),
+                    None => s.blur.remove(&role),
+                };
+                if let Some(&w) = s.windows.get(&role) {
+                    window::blur(w, band);
+                }
+            });
+            return Some(format!("blurs {}\n", u8::from(cfg!(target_os = "macos"))));
+        }
         Command::Gamma(v) => on_main(|| {
             let mut s = screens();
-            s.gamma = Some(v);
+            // Every state change brings it again, the display only takes a new one.
+            if s.gamma.replace(v) == Some(v) {
+                return;
+            }
             s.windows.values().for_each(|&w| correct(w, v));
         }),
         _ => {}
@@ -250,15 +276,19 @@ pub fn create(
     codec: livi_output_proto::VideoCodec,
     codec_data: &[u8],
 ) -> Option<Arc<Player>> {
-    draw(id, |window| Player::new(codec, window, codec_data))
+    let player = draw(id, |window| Player::new(id, codec, window, codec_data))?;
+    eprintln!("[video] plane 0x{id:x} plays as player {}", player.id());
+    Some(player)
 }
 
 pub fn play(id: u32, url: &str, audio_device: &str, say: Say) -> Option<Arc<UrlPlayer>> {
-    draw(id, |window| UrlPlayer::new(url, audio_device, window, say))
+    draw(id, |window| {
+        UrlPlayer::new(id, url, audio_device, window, say)
+    })
 }
 
 pub fn camera(id: u32, order: CameraOrder, say: Say) -> Option<Arc<CameraPlayer>> {
-    draw(id, move |window| CameraPlayer::new(&order, window, say))
+    draw(id, move |window| CameraPlayer::new(id, &order, window, say))
 }
 
 fn draw<V: View + 'static>(
@@ -334,18 +364,29 @@ pub fn set_window(screen: &str, window: usize) {
         } else {
             Vec::new()
         };
-        let (backdrop, gamma, area) = (s.backdrop, s.gamma, s.areas.get(screen).copied());
+        let (backdrop, gamma, area, blur) = (
+            s.backdrop,
+            s.gamma,
+            s.areas.get(screen).copied(),
+            s.blur.get(screen).copied(),
+        );
         drop(s);
         gone.iter().for_each(|v| v.stop());
         if window != 0 {
             window::prepare(window);
             window::area(window, area);
+            if screen == "main" {
+                livi_video_player::reserve_scanout(window);
+            }
         }
         if let (true, Some(rgb)) = (window != 0, backdrop) {
             paint(window, rgb);
         }
         if let (true, Some(v)) = (window != 0, gamma) {
             correct(window, v);
+        }
+        if window != 0 {
+            window::blur(window, blur);
         }
     });
 }

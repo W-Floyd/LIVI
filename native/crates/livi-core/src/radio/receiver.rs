@@ -8,20 +8,20 @@ use std::sync::Arc;
 use std::sync::mpsc as std_mpsc;
 
 use base64::Engine;
-use livi_core_proto::state::{Dab, DabScan, DabStation, Fm, FmStation, State};
+use livi_core_proto::message::MediaControl;
+use livi_core_proto::state::{Dab, DabScan, DabStation, Fm, FmStation, NowPlaying, State};
 use livi_dab::CHANNELS;
 use livi_fm::Rds;
 use livi_media::output::Output;
 use tokio::sync::{mpsc, watch};
 
 use super::audio::Audio;
-use super::focus::{Focus, Turn};
 use super::list::{hidden_last, merged, move_station, star, step_target};
 use super::thread::{Cmd, Radio, Tuning};
 use super::{Band, RadioAsk, RadioAsks, Station, dab, fm, list, thread};
 use crate::files::state_files::{Sdr, load_sdr, save_sdr};
-use crate::files::status_file::Activity;
 use crate::hub::Hub;
+use crate::media::{self, Command, Commands, Kind, Router};
 
 fn tuning(state: &State) -> Tuning {
     let c = &state.config;
@@ -60,7 +60,8 @@ pub async fn run(
     hub: Arc<Hub>,
     gst: Output,
     mut asks: RadioAsks,
-    mut activity: watch::Receiver<Activity>,
+    mut cmds: Commands,
+    router: Arc<Router>,
     user_data: PathBuf,
     resume: Option<Band>,
 ) {
@@ -73,6 +74,7 @@ pub async fn run(
         user_data: user_data.clone(),
         own: load_sdr(&user_data),
         logos: dab::load_images(&user_data.join(dab::LOGOS)),
+        slide_logos: dab::load_images(&user_data.join(dab::SLIDE_LOGOS)),
     };
     hidden_last(&mut out.own.stations);
     hidden_last(&mut out.own.fm_stations);
@@ -95,18 +97,24 @@ pub async fn run(
     let mut found = Found::default();
     let mut band = resume.unwrap_or(Band::Dab);
     let mut resume = resume.is_some();
-    let mut focus = Focus::default();
 
     loop {
         tokio::select! {
-            ask = asks.recv() => {
-                let Some(ask) = ask else { return };
+            ask = media::next(&mut asks, &mut cmds, |c| Some(from_command(c, &hub))) => {
+                let ask = match ask {
+                    Some(Ask::Outside(ask)) => ask,
+                    Some(Ask::Duck { level, ramp_ms }) => {
+                        audio.duck(&gst, level, ramp_ms);
+                        continue;
+                    }
+                    None => return,
+                };
                 let s = state.borrow().clone();
-                if !matches!(
+                if matches!(
                     ask,
-                    RadioAsk::Duck { .. } | RadioAsk::Favorite { .. } | RadioAsk::Hide { .. } | RadioAsk::Move { .. }
+                    RadioAsk::Scan(_) | RadioAsk::Play(_) | RadioAsk::Resume(_) | RadioAsk::Seek { .. } | RadioAsk::Step(_)
                 ) {
-                    focus.let_go();
+                    router.started(Kind::Radio);
                 }
                 match ask {
                     RadioAsk::Scan(b) => {
@@ -133,7 +141,6 @@ pub async fn run(
                         hub.update(|s| quiet(&mut s.dab, &mut s.fm));
                     }
                     RadioAsk::Pause => out.pause(&mut audio),
-                    RadioAsk::Duck { level, ramp_ms } => audio.duck(&gst, level, ramp_ms),
                     RadioAsk::Play(station) => {
                         band = station.band;
                         out.play(&mut audio, &s, station);
@@ -163,15 +170,32 @@ pub async fn run(
             ev = events.recv() => {
                 let Some(ev) = ev else { return };
                 match ev {
-                    Radio::Receiver(None) => {
-                        audio.close(&gst);
-                        found = Found::default();
-                        let _ = cmd_tx.send(Cmd::Stop);
-                        hub.update(|s| stick_gone(&mut s.dab, &mut s.fm));
-                    }
-                    Radio::Receiver(name) => {
-                        hub.update(|s| s.dab.receiver = name);
-                        if std::mem::take(&mut resume) {
+                    Radio::Receiver { dab, fm } => {
+                        let lost = {
+                            let s = state.borrow();
+                            match band {
+                                Band::Dab => dab.is_none() && s.dab.receiver.is_some(),
+                                Band::Fm => fm.is_none() && s.fm.receiver.is_some(),
+                            }
+                        };
+                        if lost {
+                            audio.close(&gst);
+                            found = Found::default();
+                            let _ = cmd_tx.send(Cmd::Stop);
+                        }
+                        let any = dab.is_some() || fm.is_some();
+                        hub.update(|s| {
+                            match dab.clone() {
+                                Some(name) => s.dab.receiver = Some(name),
+                                None => dab_gone(&mut s.dab),
+                            }
+                            match fm.clone() {
+                                Some(name) => s.fm.receiver = Some(name),
+                                None => fm_gone(&mut s.fm),
+                            }
+                        });
+                        if any && std::mem::take(&mut resume) {
+                            router.started(Kind::Radio);
                             let s = state.borrow().clone();
                             out.resume(&mut audio, &s, band);
                         }
@@ -239,6 +263,17 @@ pub async fn run(
                     }
                     Radio::Audio(units) => audio.push(&gst, &units),
                     Radio::DabText(t) => hub.update(|s| if s.dab.active { s.dab.text = Some(t) }),
+                    Radio::Slide { mime, data } => {
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
+                        let tuned = {
+                            let s = state.borrow();
+                            s.dab.station.filter(|_| s.dab.active)
+                        };
+                        if let Some(service) = tuned {
+                            out.slide_logo(service, mime, &data, &b64);
+                        }
+                        hub.update(|s| if s.dab.active { s.dab.slide = Some(b64) });
+                    }
                     Radio::Rds(r) => {
                         if let Rds::Name(name) = &r {
                             let tuned = {
@@ -270,24 +305,6 @@ pub async fn run(
                             }
                         });
                     }
-                }
-            }
-            changed = activity.changed() => {
-                if changed.is_err() {
-                    return;
-                }
-                let now = *activity.borrow_and_update();
-                let s = state.borrow().clone();
-                match focus.next(now, s.dab.playing || s.fm.playing) {
-                    Some(Turn::Pause) => {
-                        println!("[radio] paused for the phone");
-                        out.pause(&mut audio);
-                    }
-                    Some(Turn::Resume) => {
-                        println!("[radio] back after the phone");
-                        out.resume(&mut audio, &s, band);
-                    }
-                    None => {}
                 }
             }
             changed = state.changed() => {
@@ -333,6 +350,7 @@ fn quiet_dab(dab: &mut Dab) {
     dab.station = None;
     dab.playing = false;
     dab.text = None;
+    dab.slide = None;
 }
 
 fn quiet_fm(fm: &mut Fm) {
@@ -350,13 +368,16 @@ fn quiet(dab: &mut Dab, fm: &mut Fm) {
     quiet_fm(fm);
 }
 
-fn stick_gone(dab: &mut Dab, fm: &mut Fm) {
+fn dab_gone(dab: &mut Dab) {
     *dab = Dab {
         stations: std::mem::take(&mut dab.stations),
         last_station: dab.last_station,
         gains_db: std::mem::take(&mut dab.gains_db),
         ..Dab::default()
     };
+}
+
+fn fm_gone(fm: &mut Fm) {
     *fm = Fm {
         stations: std::mem::take(&mut fm.stations),
         last_station: fm.last_station,
@@ -371,9 +392,21 @@ struct Out {
     user_data: PathBuf,
     own: Sdr,
     logos: HashMap<u32, String>,
+    slide_logos: HashMap<u32, String>,
 }
 
 impl Out {
+    fn slide_logo(&mut self, service: u32, mime: &str, data: &[u8], b64: &str) {
+        if self.logos.contains_key(&service)
+            || self.slide_logos.get(&service).map(String::as_str) == Some(b64)
+        {
+            return;
+        }
+        dab::keep_image(&self.user_data.join(dab::SLIDE_LOGOS), service, mime, data);
+        self.slide_logos.insert(service, b64.to_string());
+        self.publish();
+    }
+
     fn pause(&self, audio: &mut Audio) {
         audio.close(&self.gst);
         let _ = self.cmds.send(Cmd::Stop);
@@ -387,7 +420,11 @@ impl Out {
         let own = &self.own;
         let mut stations = own.stations.clone();
         for st in &mut stations {
-            st.logo = self.logos.get(&st.service_id).cloned();
+            st.logo = self
+                .logos
+                .get(&st.service_id)
+                .or_else(|| self.slide_logos.get(&st.service_id))
+                .cloned();
         }
         self.hub.update(|s| {
             s.dab.stations = stations;
@@ -526,7 +563,7 @@ impl Out {
         }
     }
 
-    /// The name a scan heard first can be a scrolled title; the one RDS settles on replaces it.
+    /// The name a scan heard first can be a scrolled title. The one RDS settles on replaces it.
     /// Holds no borrow of the state: `keep` publishes into it.
     fn rename_fm(&mut self, tuned: Option<u32>, name: &str) {
         let name = name.trim();
@@ -561,11 +598,62 @@ impl Out {
     }
 }
 
+pub fn now(s: &State) -> Option<NowPlaying> {
+    if s.fm.active {
+        Some(super::fm_now(&s.fm))
+    } else if s.dab.active {
+        Some(super::dab_now(&s.dab))
+    } else {
+        None
+    }
+}
+
+enum Ask {
+    Outside(RadioAsk),
+    Duck { level: f64, ramp_ms: u32 },
+}
+
+impl From<RadioAsk> for Ask {
+    fn from(ask: RadioAsk) -> Self {
+        Ask::Outside(ask)
+    }
+}
+
+fn control_ask(control: MediaControl, playing: bool) -> RadioAsk {
+    match control {
+        MediaControl::Next => RadioAsk::Step(1),
+        MediaControl::Prev => RadioAsk::Step(-1),
+        MediaControl::Pause => RadioAsk::Pause,
+        MediaControl::PlayPause if playing => RadioAsk::Pause,
+        MediaControl::PlayPause | MediaControl::Play => RadioAsk::Resume(None),
+    }
+}
+
+fn from_command(cmd: Command, hub: &Hub) -> Ask {
+    match cmd {
+        Command::Media(control) => {
+            let state = hub.watch();
+            let s = state.borrow();
+            Ask::Outside(control_ask(control, s.dab.playing || s.fm.playing))
+        }
+        Command::Stop => Ask::Outside(RadioAsk::Stop),
+        Command::Duck { level, ramp_ms } => Ask::Duck { level, ramp_ms },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::radio::media_ask;
-    use livi_core_proto::message::MediaControl;
+    use crate::radio::takes_keys;
+
+    fn media_ask(
+        dab: &Dab,
+        fm: &Fm,
+        phone: Option<Protocol>,
+        control: MediaControl,
+    ) -> Option<RadioAsk> {
+        takes_keys(dab, fm, phone).then(|| control_ask(control, dab.playing || fm.playing))
+    }
     use livi_core_proto::state::Protocol;
 
     fn dab_station(id: u32) -> DabStation {
@@ -731,7 +819,8 @@ mod tests {
             name: Some("NDR 2".into()),
             ..Fm::default()
         };
-        stick_gone(&mut dab, &mut fm);
+        dab_gone(&mut dab);
+        fm_gone(&mut fm);
         assert!(!dab.active && !dab.playing && dab.receiver.is_none());
         assert_eq!((dab.station, dab.text), (None, None));
         assert_eq!(dab.stations.len(), 1, "the list stays");

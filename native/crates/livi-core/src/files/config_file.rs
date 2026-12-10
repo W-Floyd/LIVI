@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use livi_base::fs::{SHARED, write_atomic};
 pub use livi_core_proto::config::defaults;
 use livi_core_proto::config::{AUDIO_BACKLOG_MAX_MS, Config};
+use livi_media::compositor::Panel;
+use livi_ui_model::settings::{mask, schema};
 use serde_json::{Map, Value};
 
 pub const CAR_NAME_MAX: usize = 20;
@@ -18,7 +20,83 @@ const OMIT_WHEN_EMPTY: [&str; 3] = ["carplayIcon120", "carplayIcon180", "carplay
 #[derive(Default)]
 pub struct HostFacts {
     pub car_name: Option<String>,
-    pub panel_px: Option<(u32, u32)>,
+    pub panel: Option<Panel>,
+}
+
+fn projection_from_panel(w: u32, h: u32) -> (u32, u32) {
+    let (w, h) = (w.max(h), w.min(h));
+    let (w, h) = if w * 1080 >= h * 1920 {
+        let fit = w.min(1920);
+        (fit, h * fit / w.max(1))
+    } else {
+        let fit = h.min(1080);
+        (w * fit / h, fit)
+    };
+    (w & !1, h & !1)
+}
+
+fn plausible_mm(panel: &Panel) -> bool {
+    let px = f64::from(panel.width_px) / f64::from(panel.height_px.max(1));
+    let mm = f64::from(panel.width_mm) / f64::from(panel.height_mm.max(1));
+    panel.width_mm >= 30 && panel.height_mm >= 30 && (mm / px - 1.0).abs() <= 0.1
+}
+
+#[derive(Default)]
+pub struct Board {
+    pub defaults: Map<String, Value>,
+    pub pinned: Map<String, Value>,
+    pub hidden: Vec<String>,
+}
+
+impl Board {
+    pub fn from_env() -> Self {
+        let object = |name: &str| match std::env::var(name) {
+            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
+                eprintln!("[core] {name} is no JSON object: {e}");
+                Map::new()
+            }),
+            Err(_) => Map::new(),
+        };
+        Self {
+            defaults: object("LIVI_BOARD_DEFAULTS"),
+            pinned: object("LIVI_BOARD_PINNED"),
+            hidden: std::env::var("LIVI_BOARD_HIDDEN")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+        }
+    }
+
+    fn apply(&self, config: Config) -> Config {
+        if self.pinned.is_empty()
+            && self
+                .hidden
+                .iter()
+                .all(|h| config.hidden_settings.contains(h))
+        {
+            return config;
+        }
+        let Ok(Value::Object(mut fields)) = serde_json::to_value(&config) else {
+            return config;
+        };
+        fields.extend(self.pinned.clone());
+        let mut pinned: Config = match serde_json::from_value(Value::Object(fields)) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("[core] the board's pinned settings do not fit: {e}");
+                config
+            }
+        };
+        for h in &self.hidden {
+            if !pinned.hidden_settings.contains(h) {
+                pinned.hidden_settings.push(h.clone());
+            }
+        }
+        pinned
+    }
 }
 
 /// Presets a distribution or integrator installs: partial configs, merged in
@@ -31,6 +109,7 @@ pub struct ConfigFile {
     path: PathBuf,
     backup: PathBuf,
     presets: Vec<PathBuf>,
+    board: Board,
 }
 
 impl ConfigFile {
@@ -44,12 +123,24 @@ impl ConfigFile {
             path,
             backup,
             presets,
+            board: Board::default(),
         }
     }
 
+    #[cfg(test)]
     pub fn with_presets(mut self, presets: Vec<PathBuf>) -> Self {
         self.presets = presets;
         self
+    }
+
+    pub fn with_board(mut self, board: Board) -> Self {
+        self.board = board;
+        self
+    }
+
+    /// [`apply_patch`] with the board's say on top.
+    pub fn patch(&self, current: &Config, patch: &Value) -> Result<Config, String> {
+        apply_patch(current, patch).map(|next| self.board.apply(next))
     }
 
     pub fn load(&self, host: &HostFacts) -> Config {
@@ -69,14 +160,25 @@ impl ConfigFile {
         }
         if file.get("projectionWidth").is_none()
             && file.get("projectionHeight").is_none()
-            && let Some((w, h)) = host.panel_px
+            && let Some(panel) = host.panel
         {
-            let (w, h) = (w.max(h) & !1, w.min(h) & !1);
+            let (w, h) = projection_from_panel(panel.width_px, panel.height_px);
             println!("[core] projection defaults from the panel: {w}x{h}");
             defaults.projection_width = w;
             defaults.projection_height = h;
             defaults.cluster_width = w;
             defaults.cluster_height = h;
+        }
+        if file.get("screenWidthMm").is_none()
+            && file.get("screenHeightMm").is_none()
+            && let Some(panel) = host.panel.filter(plausible_mm)
+        {
+            println!(
+                "[core] screen size defaults from the panel: {}x{} mm",
+                panel.width_mm, panel.height_mm
+            );
+            defaults.screen_width_mm.main = panel.width_mm;
+            defaults.screen_height_mm.main = panel.height_mm;
         }
         // After the host's guesses: a preset knows the car better.
         for preset in preset_files(&self.presets) {
@@ -92,11 +194,23 @@ impl ConfigFile {
             }
         }
 
-        let mut config = merge(&current_names(&file), &defaults);
+        let mut named = current_names(&file);
+        if let Value::Object(fields) = &mut named {
+            for (k, v) in &self.board.defaults {
+                fields.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
+        let mut config = self.board.apply(merge(&named, &defaults));
+        keep_known_hidden(&mut config);
         config.settle_night_modes(|_| false);
         if !WIFI_PASSWORD_LEN.contains(&config.wifi_password.chars().count()) {
-            println!("[core] wifiPassword is no WPA passphrase, falling back to the default");
-            config.wifi_password = self::defaults().wifi_password;
+            match random_wifi_password() {
+                Some(password) => {
+                    println!("[core] wifiPassword missing or no WPA passphrase, set a random one");
+                    config.wifi_password = password;
+                }
+                None => eprintln!("[core] wifiPassword missing and no random one available"),
+            }
         }
         if config.audio_backlog_ms().is_none() {
             println!("[core] the audio backlog bounds do not fit, falling back to the defaults");
@@ -104,7 +218,7 @@ impl ConfigFile {
             config.audio_backlog_target_ms = self::defaults().audio_backlog_target_ms;
         }
 
-        if !self.path.exists() || file != for_file(&config) {
+        if !self.path.exists() || file != for_file(&config, &self.board) {
             match self.save(&config) {
                 Ok(()) => println!("[core] wrote the corrected config"),
                 Err(e) => eprintln!("[core] cannot write {}: {e}", self.path.display()),
@@ -114,7 +228,7 @@ impl ConfigFile {
     }
 
     pub fn save(&self, config: &Config) -> io::Result<()> {
-        let json = serde_json::to_string_pretty(&for_file(config))?;
+        let json = serde_json::to_string_pretty(&for_file(config, &self.board))?;
         write_atomic(&self.path, &json, SHARED)?;
         if let Err(e) = write_atomic(&self.backup, &json, SHARED) {
             eprintln!("[core] config backup mirror failed: {e}");
@@ -156,8 +270,27 @@ fn preset_files(paths: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-fn for_file(config: &Config) -> Value {
-    let mut value = serde_json::to_value(config).unwrap_or(Value::Null);
+fn random_wifi_password() -> Option<String> {
+    const CHARS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+    let mut pool = [0u8; 64];
+    io::Read::read_exact(&mut fs::File::open("/dev/urandom").ok()?, &mut pool).ok()?;
+    let limit = CHARS.len() * (256 / CHARS.len());
+    let mut picks = pool
+        .iter()
+        .map(|b| usize::from(*b))
+        .filter(|b| *b < limit)
+        .map(|b| char::from(CHARS[b % CHARS.len()]));
+    let groups: Vec<String> = (0..4).map(|_| picks.by_ref().take(4).collect()).collect();
+    groups
+        .iter()
+        .all(|g| g.len() == 4)
+        .then(|| groups.join("-"))
+}
+
+fn for_file(config: &Config, board: &Board) -> Value {
+    let mut config = config.clone();
+    config.hidden_settings.retain(|h| !board.hidden.contains(h));
+    let mut value = serde_json::to_value(&config).unwrap_or(Value::Null);
     if let Value::Object(map) = &mut value {
         for key in OMIT_WHEN_EMPTY {
             if map
@@ -344,7 +477,25 @@ pub fn apply_patch(current: &Config, patch: &Value) -> Result<Config, String> {
     }
     let mut next = next;
     next.settle_night_modes(|key| patch.contains_key(key));
+    if patch.contains_key("hiddenSettings") {
+        keep_known_hidden(&mut next);
+    }
     Ok(next)
+}
+
+fn keep_known_hidden(config: &mut Config) {
+    if config.hidden_settings.is_empty() {
+        return;
+    }
+    let root = schema();
+    let known = serde_json::to_value(defaults()).unwrap_or(Value::Null);
+    config.hidden_settings.retain(|entry| {
+        let keep = mask::known(entry, &root, &known);
+        if !keep {
+            println!("[core] hiddenSettings: {entry} is no setting, dropped");
+        }
+        keep
+    });
 }
 
 #[cfg(test)]
@@ -356,6 +507,19 @@ pub mod tests {
     use serde_json::json;
 
     use super::*;
+
+    fn panel(width_px: u32, height_px: u32, width_mm: u32, height_mm: u32) -> Panel {
+        Panel {
+            width_mm,
+            height_mm,
+            width_px,
+            height_px,
+        }
+    }
+
+    fn px_only(width_px: u32, height_px: u32) -> Panel {
+        panel(width_px, height_px, 0, 0)
+    }
 
     pub struct TempDir(pub PathBuf);
 
@@ -420,7 +584,7 @@ pub mod tests {
         let file = file_in(&dir).with_presets(vec![presets.clone()]);
         let fresh = file.load(&HostFacts {
             car_name: Some("host".into()),
-            panel_px: None,
+            panel: None,
         });
         assert_eq!(fresh.car_name, "Car");
         assert_eq!(fresh.wifi_interface, "wlan0");
@@ -460,14 +624,71 @@ pub mod tests {
     fn a_fresh_install_writes_the_defaults_and_their_mirror() {
         let dir = TempDir::new();
         let config = file_in(&dir).load(&HostFacts::default());
-        assert_eq!(config, defaults());
+        assert_eq!(
+            Config {
+                wifi_password: defaults().wifi_password,
+                ..config.clone()
+            },
+            defaults()
+        );
         let live = written(&dir, "LIVI/config.json");
         assert_eq!(live, written(&dir, "backup/config.json"));
         assert_eq!(live["carName"], "LIVI");
         assert_eq!(live["batteryPreconditioning"], "auto");
         assert_eq!(live["batteryPreconditioningManualMinutes"], 30);
         assert_eq!(live["batteryPreconditioningMinKw"], 50);
+        assert_eq!(live["wifiPassword"], config.wifi_password.as_str());
         assert!(live.get("carplayIcon120").is_none());
+    }
+
+    #[test]
+    fn a_fresh_install_gets_a_random_wifi_password_that_stays() {
+        let dir = TempDir::new();
+        let first = file_in(&dir).load(&HostFacts::default()).wifi_password;
+        let groups: Vec<&str> = first.split('-').collect();
+        assert_eq!(groups.len(), 4);
+        assert!(groups.iter().all(|g| {
+            g.len() == 4
+                && g.bytes()
+                    .all(|b| b"abcdefghjkmnpqrstuvwxyz23456789".contains(&b))
+        }));
+        assert_eq!(
+            file_in(&dir).load(&HostFacts::default()).wifi_password,
+            first
+        );
+        let other = TempDir::new();
+        assert_ne!(
+            file_in(&other).load(&HostFacts::default()).wifi_password,
+            first
+        );
+    }
+
+    #[test]
+    fn a_set_wifi_password_stays_and_only_a_missing_one_is_replaced() {
+        let dir = TempDir::new();
+        fs::create_dir_all(dir.0.join("LIVI")).unwrap();
+        fs::write(
+            dir.0.join("LIVI/config.json"),
+            json!({ "wifiPassword": "lmx4-di3j-rdv4-8cqi" }).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            file_in(&dir).load(&HostFacts::default()).wifi_password,
+            "lmx4-di3j-rdv4-8cqi"
+        );
+        for file in [
+            json!({}),
+            json!({ "wifiPassword": "" }),
+            json!({ "wifiPassword": "short" }),
+        ] {
+            fs::write(dir.0.join("LIVI/config.json"), file.to_string()).unwrap();
+            let password = file_in(&dir).load(&HostFacts::default()).wifi_password;
+            assert_eq!(password.len(), 19);
+            assert_eq!(
+                written(&dir, "LIVI/config.json")["wifiPassword"],
+                password.as_str()
+            );
+        }
     }
 
     #[test]
@@ -475,15 +696,52 @@ pub mod tests {
         let dir = TempDir::new();
         let host = HostFacts {
             car_name: Some("golf".into()),
-            panel_px: Some((1920, 1200)),
+            panel: Some(px_only(1920, 1200)),
         };
         let config = file_in(&dir).load(&host);
         assert_eq!(config.car_name, "golf");
         assert_eq!(
             (config.projection_width, config.projection_height),
-            (1920, 1200)
+            (1728, 1080)
         );
-        assert_eq!((config.cluster_width, config.cluster_height), (1920, 1200));
+        assert_eq!((config.cluster_width, config.cluster_height), (1728, 1080));
+    }
+
+    #[test]
+    fn a_fresh_install_takes_the_screen_size_the_panel_reports() {
+        let dir = TempDir::new();
+        let host = HostFacts {
+            car_name: None,
+            panel: Some(panel(3840, 2160, 609, 355)),
+        };
+        let config = file_in(&dir).load(&host);
+        assert_eq!(
+            (config.screen_width_mm.main, config.screen_height_mm.main),
+            (609, 355)
+        );
+        assert_eq!(config.screen_width_mm.cluster, 0);
+    }
+
+    #[test]
+    fn a_size_that_does_not_match_the_pixels_is_left_out() {
+        assert!(plausible_mm(&panel(1920, 1080, 344, 194)));
+        assert!(!plausible_mm(&panel(1920, 1080, 16, 9)));
+        assert!(!plausible_mm(&panel(1920, 1080, 300, 300)));
+        assert!(!plausible_mm(&px_only(1920, 1080)));
+        let dir = TempDir::new();
+        let host = HostFacts {
+            car_name: None,
+            panel: Some(panel(1024, 768, 160, 90)),
+        };
+        assert_eq!(file_in(&dir).load(&host).screen_width_mm.main, 0);
+    }
+
+    #[test]
+    fn a_panel_above_1080p_starts_the_projection_at_1080p() {
+        assert_eq!(projection_from_panel(3840, 2160), (1920, 1080));
+        assert_eq!(projection_from_panel(1280, 720), (1280, 720));
+        assert_eq!(projection_from_panel(800, 480), (800, 480));
+        assert_eq!(projection_from_panel(2388, 1668), (1546, 1080));
     }
 
     #[test]
@@ -491,12 +749,12 @@ pub mod tests {
         let dir = TempDir::new();
         let host = HostFacts {
             car_name: None,
-            panel_px: Some((1080, 2400)),
+            panel: Some(px_only(1080, 2400)),
         };
         let config = file_in(&dir).load(&host);
         assert_eq!(
             (config.projection_width, config.projection_height),
-            (2400, 1080)
+            (1920, 864)
         );
     }
 
@@ -525,7 +783,7 @@ pub mod tests {
 
         let host = HostFacts {
             car_name: None,
-            panel_px: None,
+            panel: None,
         };
         let config = file_in(&dir).load(&host);
         assert!(config.cluster_screen_active);
@@ -597,7 +855,7 @@ pub mod tests {
 
         let host = HostFacts {
             car_name: Some("ignored".into()),
-            panel_px: Some((800, 480)),
+            panel: Some(px_only(800, 480)),
         };
         let config = file_in(&dir).load(&host);
         assert_eq!(config.car_name, "Bulli");
@@ -630,7 +888,15 @@ pub mod tests {
         let dir = TempDir::new();
         fs::create_dir_all(dir.0.join("LIVI")).unwrap();
         fs::write(dir.0.join("LIVI/config.json"), "{ nope").unwrap();
-        assert_eq!(file_in(&dir).load(&HostFacts::default()), defaults());
+        let config = file_in(&dir).load(&HostFacts::default());
+        assert_eq!(config.wifi_password.len(), 19);
+        assert_eq!(
+            Config {
+                wifi_password: String::new(),
+                ..config
+            },
+            defaults()
+        );
 
         fs::write(
             dir.0.join("LIVI/config.json"),
@@ -638,8 +904,11 @@ pub mod tests {
         )
         .unwrap();
         assert_eq!(
-            file_in(&dir).load(&HostFacts::default()).wifi_password,
-            "12345678"
+            file_in(&dir)
+                .load(&HostFacts::default())
+                .wifi_password
+                .len(),
+            19
         );
     }
 
@@ -693,7 +962,14 @@ pub mod tests {
         let path = dir.0.join("LIVI/config.json");
         fs::write(
             &path,
-            serde_json::to_string(&for_file(&defaults())).unwrap(),
+            serde_json::to_string(&for_file(
+                &Config {
+                    wifi_password: "lmx4-di3j-rdv4-8cqi".into(),
+                    ..defaults()
+                },
+                &Board::default(),
+            ))
+            .unwrap(),
         )
         .unwrap();
         let before = fs::read_to_string(&path).unwrap();
@@ -712,7 +988,7 @@ pub mod tests {
         assert_eq!(next.hu_volume, 0.5);
         assert!(next.kiosk.main);
         assert_eq!(next.bindings.home, "KeyX");
-        assert_eq!(next.bindings.play_pause, "KeyP");
+        assert_eq!(next.bindings.play_pause, "p");
     }
 
     #[test]
@@ -793,5 +1069,56 @@ pub mod tests {
         let day = apply_patch(&light, &json!({ "appearanceMode": "day" })).unwrap();
         assert_eq!(day.night_modes(), [false; 4]);
         assert!(apply_patch(&current, &json!([1])).is_err());
+    }
+
+    #[test]
+    fn hidden_settings_keep_only_routes_and_keys() {
+        let next = apply_patch(
+            &defaults(),
+            &json!({ "hiddenSettings": ["gps", "mainScreen.viewArea", "dashboard.cluster", "nope"] }),
+        )
+        .unwrap();
+        assert_eq!(
+            next.hidden_settings,
+            ["gps", "mainScreen.viewArea", "dashboard.cluster"]
+        );
+        let file = json!({ "hiddenSettings": ["fm", "gone.away"] });
+        let mut loaded = merge(&file, &defaults());
+        keep_known_hidden(&mut loaded);
+        assert_eq!(loaded.hidden_settings, ["fm"]);
+    }
+
+    fn board() -> Board {
+        Board {
+            defaults: json!({ "uiZoomPercent": 160 }).as_object().unwrap().clone(),
+            pinned: json!({ "projectionFps": 30 }).as_object().unwrap().clone(),
+            hidden: vec!["projectionFps".into()],
+        }
+    }
+
+    #[test]
+    fn the_board_fills_pins_and_hides_but_the_file_keeps_the_user_choice() {
+        let dir = TempDir::new();
+        let file = file_in(&dir).with_board(board());
+        fs::create_dir_all(dir.0.join("LIVI")).unwrap();
+        fs::write(
+            dir.0.join("LIVI/config.json"),
+            r#"{"projectionFps":60,"hiddenSettings":["fm"]}"#,
+        )
+        .unwrap();
+        let config = file.load(&HostFacts::default());
+        assert_eq!(config.ui_zoom_percent, 160);
+        assert_eq!(config.projection_fps, 30);
+        assert_eq!(config.hidden_settings, ["fm", "projectionFps"]);
+        assert_eq!(
+            written(&dir, "LIVI/config.json")["hiddenSettings"],
+            json!(["fm"])
+        );
+
+        let next = file
+            .patch(&config, &json!({ "projectionFps": 60 }))
+            .unwrap();
+        assert_eq!(next.projection_fps, 30);
+        assert_eq!(next.hidden_settings, ["fm", "projectionFps"]);
     }
 }

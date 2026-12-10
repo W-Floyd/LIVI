@@ -3,6 +3,7 @@
 // Additional terms: see NOTICE
 
 use super::*;
+use livi_core_proto::state::{MediaCaps, Player};
 
 impl Projection {
     pub(super) fn upsert(&mut self, link: Link, transport: Transport, device: &Ids) -> u32 {
@@ -48,6 +49,7 @@ impl Projection {
                 };
                 entry.device.merge(device);
                 self.sessions.push(entry);
+                self.apply_when_idle();
                 index
             }
         };
@@ -282,6 +284,12 @@ impl Projection {
                 self.activate(index);
             }
             None => {
+                if let Some((position, _)) = self.ap_session_of(&ids) {
+                    let index = self.sessions[position as usize - 1].index;
+                    println!("[core] picked {id}, session #{index}");
+                    self.activate(index);
+                    return;
+                }
                 let entry = self.devices.registry.by_id(id);
                 let protocol = entry.and_then(|e| e.view_protocol());
                 let mac = entry
@@ -302,6 +310,10 @@ impl Projection {
         let Some(gone) = self.devices.registry.forget(id) else {
             return;
         };
+        if let Some((position, _)) = self.ap_session_of(&gone.ids()) {
+            let link = self.sessions[position as usize - 1].link;
+            self.tell(link, Do::Close);
+        }
         if let Some(i) = self.by_identity(&gone.ids()) {
             let session = self.sessions[i].link;
             println!(
@@ -325,7 +337,9 @@ impl Projection {
     }
 
     pub(super) fn publish(&mut self) {
-        let mut list = devices::views(&self.devices.registry, &|ids| self.session_of(ids));
+        let mut list = devices::views(&self.devices.registry, &|ids| {
+            self.session_of(ids).or_else(|| self.ap_session_of(ids))
+        });
         list.extend(self.ap_views());
         list.sort_by_key(|v| v.session.unwrap_or(u32::MAX));
         let targets = self.targets();
@@ -338,7 +352,8 @@ impl Projection {
         let sessions = Sessions {
             active,
             video,
-            held: video && active == Some(Protocol::Airplay) && !self.cp_telemetry.video_allowed(),
+            held: !self.cp_telemetry.video_allowed()
+                && (self.local_video.is_some() || video && active == Some(Protocol::Airplay)),
             position: position.map_or(0, |i| i as u32 + 1),
             total: self.sessions.len() as u32,
             area: position.and_then(|i| self.sessions[i].area),
@@ -356,9 +371,14 @@ impl Projection {
                 )
             })
             .unwrap_or_default();
+        let video_playback = self.local_video.or(video_playback);
         written_out(
             &mut navigation,
             nav_text::Language::of(&self.config_seen.language),
+        );
+        self.router.report(
+            crate::media::Kind::Phone,
+            active.map(|p| phone_now(now_playing, p)),
         );
         let (asked, video) = (self.wants.main, sessions.video);
         self.hub.update(|s| {
@@ -378,7 +398,6 @@ impl Projection {
             s.front.cluster = cluster;
             s.front.aux = aux;
             s.sessions = sessions;
-            s.now_playing = now_playing;
             s.video_playback = video_playback;
             s.navigation = navigation;
             s.devices = list;
@@ -407,5 +426,20 @@ impl Projection {
         for (link, shown) in changed {
             self.tell(link, Do::VideoShown(shown));
         }
+    }
+}
+
+fn phone_now(now: NowPlaying, on: Protocol) -> NowPlaying {
+    let seek = matches!(on, Protocol::Carplay | Protocol::Airplay);
+    NowPlaying {
+        player: Some(Player::Phone),
+        can: MediaCaps {
+            pause: true,
+            next: true,
+            previous: true,
+            seek,
+            ..Default::default()
+        },
+        ..now
     }
 }

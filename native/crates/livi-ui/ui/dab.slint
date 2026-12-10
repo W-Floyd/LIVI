@@ -4,7 +4,7 @@
 
 import { Theme } from "theme.slint";
 import { Focus, FocusZone } from "focus.slint";
-import { MediaGeometry, MediaSource, MediaText, RoundButton, Spectrum, SourceTabs } from "media_parts.slint";
+import { MediaGeometry, MediaSource, MediaText, RoundButton, SourceData, Spectrum } from "media_parts.slint";
 
 export struct StationData {
     id: int,
@@ -16,6 +16,13 @@ export struct StationData {
     logo: image,
     initials: string,
     badge: color,
+}
+
+export struct FileEntry {
+    name: string,
+    folder: bool,
+    video: bool,
+    playing: bool,
 }
 
 /// The radio page, filled with the band in `view`.
@@ -34,6 +41,8 @@ export global DabState {
     in property <bool> favorite;
     in property <bool> has-logo;
     in property <image> logo;
+    in property <bool> has-slide;
+    in property <image> slide;
     in property <string> initials;
     in property <color> badge;
     in property <[StationData]> stations;
@@ -42,11 +51,36 @@ export global DabState {
     in-out property <bool> band-shown: true;
     in-out property <bool> art-shown;
     in-out property <MediaSource> view;
-    callback phone();
-    callback resume();
-    callback resume-fm();
+    in property <bool> line-in;
+    in property <bool> line-playing;
+    in property <[SourceData]> sources;
+    in property <bool> picking;
+    in property <bool> can-pick;
+    in property <image> source-icon;
+    in property <string> source-title;
+    in property <string> source-detail;
+    in property <bool> track-active;
+    in property <bool> track-playing;
+    in property <float> track-elapsed-ms;
+    in property <float> track-progress;
+    in property <float> track-total-ms;
+    in property <bool> track-shuffle;
+    in property <int> track-repeat;
+    in property <image> track-art;
+    in property <bool> track-has-art;
     callback pick(int);
     callback toggle-favorite();
+    callback pick-source(int);
+    callback to-picker();
+    in property <bool> files-browsing;
+    in property <bool> folder-up;
+    in property <[FileEntry]> entries;
+    callback files-open(int);
+    callback files-up();
+    callback files-browse();
+    callback track-shuffle-toggle();
+    callback track-repeat-cycle();
+    callback cd-eject();
 }
 
 export component StationBadge inherits Rectangle {
@@ -179,19 +213,10 @@ component StationBand inherits Rectangle {
     changed tuned => { root.show(root.tuned); }
 }
 
-export component MediaTabs inherits SourceTabs {
-    view: DabState.view;
-    focus-base: 0;
-    phone => { DabState.phone(); }
-    dab => { DabState.resume(); }
-    fm => { DabState.resume-fm(); }
-}
-
 export component DabPage inherits Rectangle {
     in property <int> focus-base;
     in property <length> tabs-h;
     in-out property <bool> show-spectrum;
-    in property <[float]> bands;
     callback spectrum-changed(bool);
 
     geo := MediaGeometry {
@@ -325,7 +350,13 @@ export component DabPage inherits Rectangle {
         height: root.logo;
         border-radius: round(root.logo * 0.18 / 1px) * 1px;
         clip: true;
-        if !root.show-spectrum: StationBadge {
+        if !root.show-spectrum && DabState.has-slide: Image {
+            width: parent.width;
+            height: parent.height;
+            source: DabState.slide;
+            image-fit: contain;
+        }
+        if !root.show-spectrum && !DabState.has-slide: StationBadge {
             size: root.logo;
             has-logo: DabState.has-logo;
             logo: DabState.logo;
@@ -337,7 +368,6 @@ export component DabPage inherits Rectangle {
             y: self.x + (parent.height - 2 * self.x) * 0.075;
             width: parent.width - 2 * self.x;
             height: (parent.height - 2 * self.x) * 0.85;
-            bands: root.bands;
         }
         Rectangle {
             border-radius: parent.border-radius;

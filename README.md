@@ -6,7 +6,9 @@
 
 LIVI is an open-source Apple CarPlay and Android Auto head unit built in Rust with a Slint UI.
 
-It runs on Linux desktops and embedded boards as well as on macOS and Android. A native zero-copy GStreamer pipeline handles hardware-decoded video and low-latency audio. Multitouch and D-Pad navigation are built in, and it works even on very small embedded and OEM displays.
+It runs on Linux desktops and embedded boards as well as on macOS, Android and iOS. A native zero-copy GStreamer pipeline handles hardware-decoded video and low-latency audio. Multitouch and D-Pad navigation are built in, and it works even on very small embedded and OEM displays.
+
+LIVI also comes as a fully embedded system on mainline Linux: [LIVI OS](LIVI-OS.md)
 
 ## Project Status
 
@@ -20,7 +22,16 @@ It runs on Linux desktops and embedded boards as well as on macOS and Android. A
 
 - **Apple CarPlay** (wired & wireless) on Linux, Mac and Android
 - **Android Auto** (wired & wireless) on Linux, Mac and Android - wireless on Mac requires a LIVI Link
-- **AirPlay** audio and Screen Mirroring on Linux, Mac and Android
+- **AirPlay 2** audio streaming and Screen Mirroring on Linux, Mac and Android
+
+## Media Sources
+
+- **Phone**: carplay, android auto and AirPlay
+- **DAB+** and **FM** via USB RTL-SDR
+- **CD**: audio CDs from a USB drive, track names and covers optional via online database
+- **USB**: music and video from USB drives
+- **Local**: music and video from the user's Music and Videos folders
+- **Line in**: any audio input, e.g. a USB sound card
 
 ## Native Apple CarPlay Ultra
 
@@ -58,14 +69,19 @@ Both routes work on Linux. A Mac has no I²C bus to put a coprocessor on, so the
 
 LIVI does not support Apple's Basic Accessory Authentication on MacOS, but may in the future.
 
-For a chip on the board, configuration (`config.json`):
+For a chip on the board, LIVI looks on every I²C bus. Configuration (`config.json`):
 
-| Key                   | Default | Description                          |
-| --------------------- | ------- | ------------------------------------ |
-| `carPlayMfiI2cBus`    | `2`     | I²C bus number the coprocessor is on |
-| `carPlayMfiPowerGpio` | `21`    | GPIO that powers the coprocessor     |
+| Key                   | Default | Description                      |
+| --------------------- | ------- | -------------------------------- |
+| `carPlayMfiPowerGpio` | `21`    | GPIO that powers the coprocessor |
 
 Without one of these, native CarPlay is unavailable. All Android Auto paths work regardless.
+
+## AirPlay 2 Audio
+
+Buffered AirPlay 2 audio uses PTP to follow the sender's clock. LIVI binds the PTP ports (319/320) only while a stream is playing. If that fails, e.g. on Android without root, it falls back to the local clock.
+
+Realtime streams (Spotify, for example) don't use PTP. LIVI holds the latency the iPhone requests instead.
 
 ## Wireless
 
@@ -119,9 +135,27 @@ Configure under Settings → Appearance → Contrast / Gamma and Settings → Ap
   <img src="docs/media/color.png" alt="Colour channel calibration" width="42%" align="top" />
 </p>
 
+## Digital Signal Processing
+
+LIVI has a parametric EQ to tune the sound to the car.
+
+Add as many filters as needed: bell, low shelf and high shelf with 6 or 12 dB/oct, and notch, each with its own frequency, gain and Q. A high pass and a low pass come on top, as Butterworth, Linkwitz-Riley or Bessel with 6 to 48 dB/oct. An overall gain and a separate delay for the left and right channel complete the set, so the stereo image can be centred on the driver.
+
+The resulting curve is drawn live while editing, with every filter marked by its number at its frequency.
+
+EQs are saved as named sets. The active one applies to every audio stream LIVI plays, and can be switched from the settings or through the telemetry API with `eqProfile`. Without an active EQ the stage is skipped.
+
+Configure under Settings → Audio → EQ.
+
+<p align="center">
+  <img src="docs/media/eq.png" alt="EQ settings" width="42%" align="top" />
+  &emsp;
+  <img src="docs/media/eq_filters.png" alt="EQ filters" width="42%" align="top" />
+</p>
+
 ## Dashboard
 
-The Dashboard is the car's instrument cluster. It comes in layouts, built the way a car maker's CarPlay theme is: each layout decides where the gauges, the speed and the warning lights sit and whether the phone's cluster stream runs behind them. With a car maker's theme on the phone, the palette picked there colours the gauges. Step through the layouts with the page dots, a swipe or the Cluster Layout key (default T). LIVI comes back with the layout and the palette picked last.
+The Dashboard is LIVI's own instrument cluster: speed, rpm, gear, range, warning lights, turn-by-turn and ETA, over the navigation map or on its own. Switch layouts with a swipe, the page dots or the Cluster Layout key. The values come from the car through the [telemetry API](TELEMETRY.md).
 
 The dashboard is a WIP. While the IPC/socket telemetry payload already supports many signals, the UI exposes only a subset. Widgets and layouts will be extended over time.
 
@@ -309,6 +343,16 @@ Install `LIVI-*-android-arm64.apk` on Android 10 or newer.
 - Wired and wireless CarPlay and Android Auto, wireless over the device's own Bluetooth and Wi-Fi or over a LIVI Link
 - LIVI asks once for a local VPN, it uses it to reach the iPhone and the LIVI Link over USB. Android runs one VPN at a time, so turn other VPNs off
 - The LIVI Link's web page is at http://10.10.10.1, Android does not resolve `livi-link.local` over a VPN
+
+## iOS (arm64)
+
+LIVI also runs on iOS and iPadOS. The releases carry an unsigned `ipa`, which Apple does not let onto a device as it is. Sign it with your own Apple developer account on a Mac with Xcode:
+
+```bash
+scripts/ios/sign.sh LIVI-<version>-ios-arm64.ipa "<signing identity>" <profile.mobileprovision> [bundle id]
+```
+
+The bundle id is taken from the profile, a wildcard profile needs it passed. Install the signed `ipa` with Xcode or `xcrun devicectl device install app`. To build the app yourself, use `cargo xtask package-ios`.
 
 ## Build Environment
 

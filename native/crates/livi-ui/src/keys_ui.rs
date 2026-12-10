@@ -3,22 +3,24 @@
 // Additional terms: see NOTICE
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::time::Instant;
 
 use livi_core_client::Client;
 use livi_core_proto::input::Input;
-use livi_core_proto::message::Action;
+use livi_core_proto::message::{Action, MediaControl};
 use livi_ui_model::keys::{
-    Context, Focused, HELD_GAP, MirrorKey, Outcome, Zone, bound_to, decide, held_factor, released,
+    Context, Focused, HELD_GAP, MirrorKey, Outcome, Zone, bound_to, code_for, decide, held_factor,
+    released, resolve,
 };
-use livi_ui_model::media::pressed;
-#[cfg(not(target_os = "android"))]
+use livi_ui_model::media::{Pressed, pressed};
+#[cfg(winit)]
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Model};
 
 use crate::{
-    AppWindow, DabState, DashState, Focus, FocusZone, MediaSource, Page, PhoneState, RowKind,
-    ScreenKind, SettingsState,
+    AppWindow, DabState, DashState, Focus, FocusZone, InteractionState, MediaSource, Page,
+    PhoneState, RowKind, ScreenKind, SettingsState,
 };
 
 const SEEK_STEP_MS: f32 = 15_000.0;
@@ -30,7 +32,6 @@ enum Target {
     Apply,
     Row(usize, RowKind),
     Tool(usize, usize),
-    DialogButton(usize),
     Pick(usize),
     NumberMinus,
     Number,
@@ -41,14 +42,23 @@ enum Target {
     ColorSlider(i32),
     PageSlider,
     CalSlider(i32),
+    Wheel(usize),
     Artwork,
     Prev,
     PlayPause,
     Next,
     Progress,
-    Source(MediaSource),
+    Tile(usize),
+    SourceBack,
+    Eject,
+    Browse,
+    FolderUp,
+    File(usize),
+    Shuffle,
+    Repeat,
     Favorite,
     Station(usize),
+    Choose(usize),
 }
 
 thread_local! {
@@ -59,10 +69,6 @@ thread_local! {
 
 fn settings_targets(s: &SettingsState) -> Vec<Target> {
     let mut out = Vec::new();
-    let dialog = crate::settings_ui::dialog_buttons(s);
-    if !dialog.is_empty() {
-        return dialog.into_iter().map(Target::DialogButton).collect();
-    }
     if s.get_can_back() {
         out.push(Target::Back);
     }
@@ -74,7 +80,7 @@ fn settings_targets(s: &SettingsState) -> Vec<Target> {
             let rows = s.get_rows();
             for (i, r) in rows.iter().enumerate() {
                 match r.kind {
-                    RowKind::Info | RowKind::Progress => {}
+                    RowKind::Info | RowKind::Progress | RowKind::Curve => {}
                     RowKind::Item => {
                         out.extend((0..r.tools.row_count()).map(|j| Target::Tool(i, j)))
                     }
@@ -102,6 +108,7 @@ fn settings_targets(s: &SettingsState) -> Vec<Target> {
         ScreenKind::Calibration => {
             out.extend((0..s.get_cal_knobs().row_count() as i32).map(Target::CalSlider))
         }
+        ScreenKind::Wheels => out.extend((0..s.get_wheels().row_count()).map(Target::Wheel)),
         ScreenKind::Pending => {}
     }
     out
@@ -111,16 +118,30 @@ fn targets(ui: &AppWindow) -> Vec<Target> {
     match ui.get_page() {
         Page::Settings => settings_targets(&ui.global::<SettingsState>()),
         Page::Media => {
-            let mut out = Vec::new();
             let d = ui.global::<DabState>();
-            if d.get_receiver() {
-                out.extend([
-                    Target::Source(MediaSource::Phone),
-                    Target::Source(MediaSource::Dab),
-                    Target::Source(MediaSource::Fm),
-                ]);
+            if d.get_picking() {
+                return (0..d.get_sources().row_count()).map(Target::Tile).collect();
             }
-            if d.get_receiver() && d.get_view() != MediaSource::Phone {
+            let mut out = Vec::new();
+            if d.get_can_pick() {
+                out.push(Target::SourceBack);
+            }
+            let view = d.get_view();
+            let track = matches!(view, MediaSource::Cd | MediaSource::Files);
+            if view == MediaSource::Cd {
+                out.push(Target::Eject);
+            }
+            if view == MediaSource::Files {
+                out.push(Target::Browse);
+                if d.get_files_browsing() {
+                    if d.get_folder_up() {
+                        out.push(Target::FolderUp);
+                    }
+                    out.extend((0..d.get_entries().row_count()).map(Target::File));
+                    return out;
+                }
+            }
+            if d.get_receiver() && matches!(view, MediaSource::Dab | MediaSource::Fm) {
                 if d.get_art_shown() {
                     out.extend([Target::Artwork, Target::Favorite]);
                 }
@@ -132,12 +153,31 @@ fn targets(ui: &AppWindow) -> Vec<Target> {
             if ui.global::<Focus>().get_media_art() {
                 out.push(Target::Artwork);
             }
-            out.extend([Target::Prev, Target::PlayPause, Target::Next]);
-            if ui.get_can_seek() {
+            if track {
+                out.extend([
+                    Target::Shuffle,
+                    Target::Prev,
+                    Target::PlayPause,
+                    Target::Next,
+                    Target::Repeat,
+                ]);
+            } else {
+                out.extend([Target::Prev, Target::PlayPause, Target::Next]);
+            }
+            let seek = if track {
+                d.get_track_active() && d.get_track_total_ms() > 0.0
+            } else {
+                ui.get_can_seek()
+            };
+            if seek {
                 out.push(Target::Progress);
             }
             out
         }
+        Page::Interaction => crate::interaction_ui::targets(ui)
+            .into_iter()
+            .map(Target::Choose)
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -149,6 +189,7 @@ fn kind(t: Target) -> Focused {
         | Target::PageSlider
         | Target::CalSlider(_)
         | Target::Progress => Focused::Slider,
+        Target::Wheel(_) => Focused::Wheel,
         Target::Number => Focused::Number,
         Target::Text | Target::ColorHex => Focused::Text,
         _ => Focused::Plain,
@@ -247,7 +288,6 @@ fn activate(ui: &AppWindow, target: Target) {
             }
         }
         Target::Tool(i, j) => s.invoke_tool(i as i32, j as i32),
-        Target::DialogButton(i) => s.invoke_dialog_press(i as i32),
         Target::Pick(i) => {
             let depth = crate::settings_ui::depth();
             s.invoke_pick(i as i32);
@@ -266,15 +306,21 @@ fn activate(ui: &AppWindow, target: Target) {
         Target::Prev => ui.invoke_prev(),
         Target::PlayPause => ui.invoke_play_pause(),
         Target::Next => ui.invoke_next(),
-        Target::Source(MediaSource::Phone) => d.invoke_phone(),
-        Target::Source(MediaSource::Dab) => d.invoke_resume(),
-        Target::Source(MediaSource::Fm) => d.invoke_resume_fm(),
+        Target::Tile(i) => d.invoke_pick_source(i as i32),
+        Target::SourceBack => d.invoke_to_picker(),
+        Target::Eject => d.invoke_cd_eject(),
+        Target::Browse => d.invoke_files_browse(),
+        Target::FolderUp => d.invoke_files_up(),
+        Target::File(i) => d.invoke_files_open(i as i32),
+        Target::Shuffle => d.invoke_track_shuffle_toggle(),
+        Target::Repeat => d.invoke_track_repeat_cycle(),
         Target::Favorite => d.invoke_toggle_favorite(),
         Target::Station(i) => {
             if let Some(st) = d.get_stations().row_data(i) {
                 d.invoke_pick(st.id);
             }
         }
+        Target::Choose(i) => ui.global::<InteractionState>().invoke_choose(i as i32),
         _ => {}
     }
 }
@@ -289,6 +335,11 @@ fn adjust(ui: &AppWindow, target: Target, delta: i32) {
             }
         }
         Target::PageSlider => s.invoke_level_done((s.get_level() + d * LEVEL_STEP).clamp(0.0, 1.0)),
+        Target::Wheel(i) => {
+            if let Some(w) = s.get_wheels().row_data(i) {
+                s.invoke_wheel_moved(i as i32, w.at + delta);
+            }
+        }
         Target::CalSlider(i) => {
             if let Some(k) = s.get_cal_knobs().row_data(i as usize) {
                 s.invoke_cal_done(i, (k.level + d * LEVEL_STEP).clamp(0.0, 1.0));
@@ -321,9 +372,14 @@ fn adjust(ui: &AppWindow, target: Target, delta: i32) {
             s.invoke_number_set(v);
         }
         Target::Progress => {
-            let total = ui.get_total_ms();
+            let m = ui.global::<DabState>();
+            let (total, elapsed) = if matches!(m.get_view(), MediaSource::Cd | MediaSource::Files) {
+                (m.get_track_total_ms(), m.get_track_elapsed_ms())
+            } else {
+                (ui.get_total_ms(), ui.get_elapsed_ms())
+            };
             if total > 0.0 {
-                let at = (ui.get_elapsed_ms() + d * SEEK_STEP_MS).clamp(0.0, total);
+                let at = (elapsed + d * SEEK_STEP_MS).clamp(0.0, total);
                 ui.invoke_seek(at / total);
             }
         }
@@ -357,6 +413,11 @@ fn apply(ui: &AppWindow, client: &Client, code: &str, outcome: Outcome) -> bool 
                 crate::media_ui::pressed_feedback(ui, p);
             }
             client.input(Input::Key { code, down: true });
+        }
+        Outcome::ToProjection => {
+            ui.set_page(Page::Projection);
+            ui.invoke_page_chosen(Page::Projection);
+            TRAIL.with_borrow_mut(Vec::clear);
         }
         Outcome::CycleSession => {
             client.act(Action::NextDevice);
@@ -407,6 +468,8 @@ fn apply(ui: &AppWindow, client: &Client, code: &str, outcome: Outcome) -> bool 
             settle_after_settings_move(ui, false, from);
         }
         Outcome::Pager(by) => client.act(Action::StepClusterLayout { by }),
+        Outcome::KeyStep(dx, dy) => crate::keyboard_ui::step(ui, dx, dy),
+        Outcome::KeyPress => crate::keyboard_ui::press(ui),
     }
     true
 }
@@ -441,18 +504,36 @@ fn context(ui: &AppWindow, repeat: bool) -> Context {
             f.get_main_index() <= 0
         },
         repeat,
+        keyboard: crate::keyboard_ui::open(),
     }
 }
 
-pub fn key(ui: &AppWindow, client: &Client, code: &str, down: bool, repeat: bool) -> bool {
+pub fn key(
+    ui: &AppWindow,
+    client: &Client,
+    code: &str,
+    printed: Option<&str>,
+    down: bool,
+    repeat: bool,
+) -> bool {
     ui.invoke_wake_nav();
     if crate::settings_ui::capturing() {
         if down && !repeat {
-            crate::settings_ui::captured(ui, client, code);
+            crate::settings_ui::captured(ui, client, code, printed);
         }
         return true;
     }
     let config = client.mirror().json["config"].clone();
+    let name = pressed_as(code, printed, down, &config);
+    let code = name.as_str();
+    if down
+        && !repeat
+        && bound_to(&config, code).is_none()
+        && let Some((which, control)) = unbound_media(code)
+    {
+        crate::media_ui::act(ui, client, which, control);
+        return true;
+    }
     if down && crate::video_ui::mirror_on_screen(ui) {
         match livi_ui_model::keys::mirror_key(code, &config, ui.get_mirror_shown()) {
             MirrorKey::Leave => {
@@ -478,6 +559,70 @@ pub fn key(ui: &AppWindow, client: &Client, code: &str, down: bool, repeat: bool
     apply(ui, client, code, outcome)
 }
 
+pub fn from_core(ui: &AppWindow, client: &Client, name: &str) {
+    let config = client.mirror().json["config"].clone();
+    let Some(code) = code_for(name, &config) else {
+        return;
+    };
+    ui.invoke_wake_nav();
+    if crate::settings_ui::capturing() {
+        return;
+    }
+    KEY_REPEAT.set(false);
+    let outcome = decide(&code, context(ui, false), &config);
+    if matches!(outcome, Outcome::ToCore(_)) {
+        return;
+    }
+    if !apply(ui, client, &code, outcome) {
+        type_key(ui, &code);
+    }
+}
+
+fn unbound_media(code: &str) -> Option<(Pressed, MediaControl)> {
+    Some(match code {
+        "MediaPlayPause" => (Pressed::Play, MediaControl::PlayPause),
+        "MediaPlay" => (Pressed::Play, MediaControl::Play),
+        "MediaPause" => (Pressed::Play, MediaControl::Pause),
+        "MediaTrackNext" => (Pressed::Next, MediaControl::Next),
+        "MediaTrackPrevious" => (Pressed::Prev, MediaControl::Prev),
+        _ => return None,
+    })
+}
+
+fn type_key(ui: &AppWindow, code: &str) {
+    use slint::platform::{Key, WindowEvent};
+    let key = match code {
+        "Enter" | "NumpadEnter" => Key::Return,
+        "Escape" => Key::Escape,
+        "ArrowLeft" => Key::LeftArrow,
+        "ArrowRight" => Key::RightArrow,
+        "ArrowUp" => Key::UpArrow,
+        "ArrowDown" => Key::DownArrow,
+        _ => return,
+    };
+    let text = slint::SharedString::from(key);
+    let window = ui.window();
+    window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window.dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+thread_local! {
+    static DOWN_AS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+}
+
+fn pressed_as(code: &str, typed: Option<&str>, down: bool, config: &serde_json::Value) -> String {
+    DOWN_AS.with_borrow_mut(|held| {
+        if down {
+            let name = resolve(code, typed, config);
+            held.insert(code.to_string(), name.clone());
+            name
+        } else {
+            held.remove(code)
+                .unwrap_or_else(|| resolve(code, typed, config))
+        }
+    })
+}
+
 pub fn touched(ui: &AppWindow) {
     let f = ui.global::<Focus>();
     if !f.get_editing() {
@@ -491,7 +636,16 @@ pub fn touched(ui: &AppWindow) {
     });
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(winit)]
+pub(crate) fn printed(event: &winit::event::KeyEvent) -> Option<String> {
+    match &event.logical_key {
+        winit::keyboard::Key::Character(text) => Some(text.to_string()),
+        winit::keyboard::Key::Named(named) => Some(format!("{named:?}")),
+        _ => None,
+    }
+}
+
+#[cfg(winit)]
 pub fn wire(ui: &AppWindow, client: &Client) {
     let weak = ui.as_weak();
     let client = client.clone();
@@ -505,7 +659,9 @@ pub fn wire(ui: &AppWindow, client: &Client) {
                     return EventResult::Propagate;
                 };
                 let down = event.state == winit::event::ElementState::Pressed;
-                if key(&ui, &client, &format!("{physical:?}"), down, event.repeat) {
+                let code = format!("{physical:?}");
+                let printed = printed(event);
+                if key(&ui, &client, &code, printed.as_deref(), down, event.repeat) {
                     EventResult::PreventDefault
                 } else {
                     EventResult::Propagate

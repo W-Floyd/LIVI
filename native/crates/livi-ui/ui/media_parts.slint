@@ -5,15 +5,29 @@
 import { Theme } from "theme.slint";
 import { Focus } from "focus.slint";
 
-export enum MediaSource { phone, dab, fm }
+export enum MediaSource { phone, dab, fm, line, files, cd }
+
+export struct SourceData {
+    label: string,
+    icon: image,
+    on-air: bool,
+}
 
 export global MediaText {
     in property <string> phone-source: "Phone";
     in property <string> dab-source: "DAB+";
     in property <string> fm-source: "FM";
+    in property <string> line-source: "AUX";
+    in property <string> cd-source: "CD";
+    in property <string> usb-source: "USB";
+    in property <string> local-media: "Local";
+    in property <string> cd-track: "Track {{n}}";
+    in property <string> cd-tracks: "{{count}} tracks";
+    in property <string> sources-title: "Sources";
     in property <string> no-stations: "No stations yet";
     in property <string> no-fm-stations: "No stations yet";
     in property <string> no-artwork: "No Artwork";
+    in property <string> no-files: "No music here";
 }
 
 export global Press {
@@ -64,14 +78,18 @@ export component RoundButton inherits Rectangle {
     }
 }
 
+export global SpectrumState {
+    in-out property <length> width;
+    in-out property <length> height;
+    in property <image> bars;
+}
+
 export component Spectrum inherits Rectangle {
-    in property <[float]> bands;
 
     property <float> spec-w: root.width / 1px;
     property <float> font: min(16, floor(spec-w / 12));
     property <bool> labels: font >= 9;
     property <length> usable-h: round((root.height - (labels ? (font + 4) * 1px : 0)) / 1phx) * 1phx;
-    property <length> bar-w: root.width / 24;
     property <float> char-w: font * 0.56;
     property <float> gap: font * 0.5;
     property <bool> show-10k: spec-w * 0.1 >= char-w * 1.5 + char-w * 3 + gap;
@@ -80,12 +98,23 @@ export component Spectrum inherits Rectangle {
         return (log(freq, 10) - log(20, 10)) / (log(20000, 10) - log(20, 10));
     }
 
-    for b[i] in root.bands: Rectangle {
-        x: i * root.bar-w;
-        y: root.usable-h - self.height;
-        width: root.bar-w * 0.8;
-        height: round(root.usable-h * b / 1phx) * 1phx;
-        background: Theme.highlight;
+    init => {
+        SpectrumState.width = root.width;
+        SpectrumState.height = root.usable-h;
+    }
+    changed width => {
+        SpectrumState.width = root.width;
+    }
+    changed usable-h => {
+        SpectrumState.height = root.usable-h;
+    }
+    Image {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.usable-h;
+        source: SpectrumState.bars;
+        image-fit: fill;
     }
     if root.labels: Text {
         x: 0;
@@ -124,101 +153,6 @@ export component Spectrum inherits Rectangle {
     }
 }
 
-component SourceTab inherits Rectangle {
-    in property <string> label;
-    in property <bool> on;
-    in property <bool> focused;
-    in property <float> pad: 1;
-    in property <float> font: 1;
-    callback picked();
-    height: label-text.preferred-height + 12px * root.pad;
-    width: label-text.preferred-width + 40px * root.pad;
-    border-radius: self.height / 2;
-    border-width: root.focused ? 3px : 0;
-    border-color: Theme.primary;
-    label-text := Text {
-        text: root.label;
-        font-size: 16px * root.font;
-        font-weight: 700;
-        color: root.on ? Theme.primary : Theme.text;
-        opacity: root.on ? 1 : 0.65;
-    }
-    TouchArea {
-        clicked => {
-            if (!root.on) {
-                root.picked();
-            }
-        }
-    }
-}
-
-component TabDivider inherits Rectangle {
-    in property <float> pad: 1;
-    width: 1px;
-    VerticalLayout {
-        padding-top: 6px * root.pad;
-        padding-bottom: 6px * root.pad;
-        Rectangle { background: Theme.divider; }
-    }
-}
-
-export component SourceTabs inherits Rectangle {
-    in property <MediaSource> view;
-    in property <int> focus-base;
-    in property <length> room: 100000px;
-    callback phone();
-    callback dab();
-    callback fm();
-    property <length> text-w: phone-w.preferred-width + dab-w.preferred-width + fm-w.preferred-width;
-    property <length> gaps: 3 * 40px + 4 * 8px + 16px;
-    property <float> pad: max(0.25, min(1, (root.room - root.text-w - 2px) / root.gaps));
-    property <float> font: max(0.6, min(1, (root.room - 2px - root.gaps * root.pad) / root.text-w));
-    width: pill.width;
-    height: pill.height;
-    pill := Rectangle {
-        width: row.preferred-width;
-        height: row.preferred-height;
-        border-radius: self.height / 2;
-        background: Theme.dark ? #ffffff14 : #00000012;
-        row := HorizontalLayout {
-            padding-left: 8px * root.pad;
-            padding-right: 8px * root.pad;
-            padding-top: 4px * root.pad;
-            padding-bottom: 4px * root.pad;
-            spacing: 8px * root.pad;
-            SourceTab {
-                label: MediaText.phone-source;
-                pad: root.pad;
-                font: root.font;
-                on: root.view == MediaSource.phone;
-                focused: Focus.main(root.focus-base);
-                picked => { root.phone(); }
-            }
-            TabDivider { pad: root.pad; }
-            SourceTab {
-                label: MediaText.dab-source;
-                pad: root.pad;
-                font: root.font;
-                on: root.view == MediaSource.dab;
-                focused: Focus.main(root.focus-base + 1);
-                picked => { root.dab(); }
-            }
-            TabDivider { pad: root.pad; }
-            SourceTab {
-                label: MediaText.fm-source;
-                pad: root.pad;
-                font: root.font;
-                on: root.view == MediaSource.fm;
-                focused: Focus.main(root.focus-base + 2);
-                picked => { root.fm(); }
-            }
-        }
-    }
-    phone-w := Text { visible: false; text: MediaText.phone-source; font-size: 16px; font-weight: 700; }
-    dab-w := Text { visible: false; text: MediaText.dab-source; font-size: 16px; font-weight: 700; }
-    fm-w := Text { visible: false; text: MediaText.fm-source; font-size: 16px; font-weight: 700; }
-}
-
 export component MediaGeometry {
     in property <float> w;
     in property <float> h;
@@ -239,9 +173,9 @@ export component MediaGeometry {
     out property <float> ctrl-gap: round(clampf(w * 0.03, 16, 32));
     out property <float> progress-h: max(6, round(progress-h-raw * (tiny ? 0.85 : 1)));
     out property <float> progress-box-h: max(20, round(progress-h * 2.4));
-    out property <float> title-px: max(12, round(round(clampf(min-side * 0.07, 18, 48)) * text-scale));
-    out property <float> artist-px: max(11, round(round(clampf(min-side * 0.034, 14, 24)) * text-scale));
-    out property <float> album-px: max(10, round(round(clampf(min-side * 0.028, 13, 20)) * text-scale));
+    out property <float> title-px: max(12, round(round(clampf(max(min-side * 0.07, top-h * 0.14), 18, 48)) * text-scale));
+    out property <float> artist-px: max(11, round(round(clampf(max(min-side * 0.034, top-h * 0.075), 14, 24)) * text-scale));
+    out property <float> album-px: max(10, round(round(clampf(max(min-side * 0.028, top-h * 0.06), 13, 20)) * text-scale));
     out property <float> app-px: max(10, round(12 * text-scale));
     out property <float> bottom-dock-h: ctrl-size + 16 + (progress-h + 20);
     out property <float> content-h: max(0, h - page-pad * 2 - bottom-dock-h);
@@ -260,15 +194,33 @@ export component Transport inherits Rectangle {
     in property <bool> playing;
     in property <length> size;
     in property <length> gap;
+    in property <bool> extras;
+    in property <bool> shuffle;
+    in property <int> repeat;
     callback prev();
     callback play-pause();
     callback next();
+    callback shuffle-toggle();
+    callback repeat-cycle();
+    property <int> main: root.focus-base + (root.extras ? 1 : 0);
+    property <length> small: round(root.size * 0.62 / 1px) * 1px;
     height: size;
     HorizontalLayout {
         alignment: center;
         spacing: root.gap;
+        if root.extras: VerticalLayout {
+            alignment: center;
+            RoundButton {
+                focused: Focus.main(root.focus-base);
+                size: root.small;
+                icon-size: round(root.small * 0.5 / 1px) * 1px;
+                icon: @image-url("icons/Shuffle.svg");
+                icon-color: root.shuffle ? Theme.primary : Theme.text.with-alpha(0.55);
+                clicked => { root.shuffle-toggle(); }
+            }
+        }
         RoundButton {
-            focused: Focus.main(root.focus-base);
+            focused: Focus.main(root.main);
             flash: Press.prev;
             size: root.size;
             icon-size: round(root.size * 0.46 / 1px) * 1px;
@@ -276,7 +228,7 @@ export component Transport inherits Rectangle {
             clicked => { root.prev(); }
         }
         RoundButton {
-            focused: Focus.main(root.focus-base + 1);
+            focused: Focus.main(root.main + 1);
             flash: Press.play;
             size: root.size;
             icon-size: round(root.size * 0.46 / 1px) * 1px;
@@ -284,12 +236,23 @@ export component Transport inherits Rectangle {
             clicked => { root.play-pause(); }
         }
         RoundButton {
-            focused: Focus.main(root.focus-base + 2);
+            focused: Focus.main(root.main + 2);
             flash: Press.next;
             size: root.size;
             icon-size: round(root.size * 0.46 / 1px) * 1px;
             icon: @image-url("icons/SkipNext.svg");
             clicked => { root.next(); }
+        }
+        if root.extras: VerticalLayout {
+            alignment: center;
+            RoundButton {
+                focused: Focus.main(root.main + 3);
+                size: root.small;
+                icon-size: round(root.small * 0.5 / 1px) * 1px;
+                icon: root.repeat == 2 ? @image-url("icons/RepeatOne.svg") : @image-url("icons/Repeat.svg");
+                icon-color: root.repeat > 0 ? Theme.primary : Theme.text.with-alpha(0.55);
+                clicked => { root.repeat-cycle(); }
+            }
         }
     }
 }

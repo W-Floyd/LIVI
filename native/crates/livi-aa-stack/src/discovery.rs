@@ -8,7 +8,7 @@ use livi_aa_proto::{
     MediaPlaybackStatusService, MediaSinkService, MediaSourceService, NavigationClusterType,
     NavigationImageOptions, NavigationStatusService, PhoneStatusService, SensorSourceService,
     SensorType, Service, ServiceDiscoveryResponse, SupportedSensor, Touchscreen, UiConfig,
-    VideoCodecResolution, VideoConfiguration, VideoFrameRate, WifiProjectionService,
+    UiElement, VideoCodecResolution, VideoConfiguration, VideoFrameRate, WifiProjectionService,
 };
 
 use crate::codec::encode;
@@ -71,7 +71,7 @@ pub struct Discovery {
 
 const LOCATION_CHARACTERIZATION: u32 = 256 | 4 | 2 | 8 | 64;
 
-const KEYCODES: [Keycode; 50] = [
+const KEYCODES: [Keycode; 52] = [
     Keycode::Home,
     Keycode::Back,
     Keycode::Call,
@@ -122,6 +122,8 @@ const KEYCODES: [Keycode; 50] = [
     Keycode::Navigation,
     Keycode::Radio,
     Keycode::Tel,
+    Keycode::ZoomIn,
+    Keycode::ZoomOut,
 ];
 
 const SENSORS: [SensorType; 21] = [
@@ -286,6 +288,11 @@ pub fn build(cfg: &AaConfig) -> Discovery {
                 margins: Some(display_insets(geometry.inset)),
                 content_insets: Some(content),
                 stable_content_insets: Some(content),
+                head_unit_ui_elements: if cfg.cluster_phone_overlays {
+                    Vec::new()
+                } else {
+                    vec![UiElement::NavigationTurnDataAvailable as i32]
+                },
                 ..Default::default()
             }),
             ..Default::default()
@@ -591,6 +598,27 @@ mod tests {
             Some(VideoCodecResolution::VideoCodecResolution800x480 as i32)
         );
         assert_eq!(cluster.margin_height, Some(80));
+        assert_eq!(
+            cluster.ui_config.as_ref().unwrap().head_unit_ui_elements,
+            [UiElement::NavigationTurnDataAvailable as i32]
+        );
+        let phone = decoded(&AaConfig {
+            cluster_phone_overlays: true,
+            ..tiered
+        });
+        let cluster = &phone.services[1]
+            .media_sink
+            .as_ref()
+            .unwrap()
+            .video_configurations[0];
+        assert!(
+            cluster
+                .ui_config
+                .as_ref()
+                .unwrap()
+                .head_unit_ui_elements
+                .is_empty()
+        );
         assert_eq!(
             VideoCodec::of_media_codec(MediaCodecType::VideoAv1 as i32),
             VideoCodec::Av1

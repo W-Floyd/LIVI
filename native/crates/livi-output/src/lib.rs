@@ -3,7 +3,7 @@
 // Additional terms: see NOTICE
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +21,7 @@ use livi_screen_stream::ScreenSink;
 use livi_video::fanout::Fanout;
 use livi_video::nal::CpCodec;
 
+mod app;
 mod audio;
 #[cfg(any(test, not(any(target_os = "macos", target_os = "android"))))]
 mod building;
@@ -37,6 +38,8 @@ mod video;
 
 pub use lanes::Inlet;
 use lanes::Lanes;
+pub use app::main;
+
 use livi_output_proto::ops::*;
 use spectrum::Spectrum;
 
@@ -47,10 +50,14 @@ pub trait Speaker: Send + Sync + 'static {
     fn push_rtp(&self, rtp: &[u8]);
     fn push_samples(&self, samples: &[u8]);
     fn set_volume(&self, level: f64, ms: u64);
+    fn set_eq(&self, profile: Option<&livi_output_proto::eq::Profile>);
     fn set_visualizer_enabled(&self, on: bool);
     fn take_visualizer(&self) -> Option<(Vec<u8>, u32)>;
     fn output_delay_ms(&self) -> Option<u32>;
     fn set_backlog(&self, max_ms: u32, target_ms: u32);
+    fn ahead_ms(&self) -> Option<u32>;
+    fn target_ms(&self) -> Option<u32>;
+    fn decoded(&self) -> Option<(u32, u8)>;
 }
 
 pub struct AudioConfig {
@@ -59,7 +66,8 @@ pub struct AudioConfig {
     pub clock_rate: u32,
     pub channels: u8,
     pub latency_ms: u32,
-    pub realtime: bool,
+    pub realtime: Option<bool>,
+    pub paced: bool,
     pub device: Option<String>,
     pub key: [u8; 32],
     pub codec_data: Vec<u8>,
@@ -102,12 +110,26 @@ pub trait UrlPlay: 'static {
     fn seek(&self, seconds: f64);
     fn set_muted(&self, muted: bool);
     fn status(&self) -> UrlStatus;
+    fn take_tags(&self) -> Option<livi_output_proto::audio::FileTags>;
+}
+
+pub trait FilePlay: 'static {
+    fn status(&self) -> UrlStatus;
+    fn take_tags(&self) -> Option<livi_output_proto::audio::FileTags>;
 }
 
 pub trait Outside: 'static {
     type Plane: Plane;
     type UrlPlayer: UrlPlay;
+    type FilePlayer: FilePlay;
     type Ears;
+
+    fn open_file(
+        &self,
+        path: &str,
+        from: f64,
+        push: livi_audio::file::Push,
+    ) -> Option<Self::FilePlayer>;
 
     type Speaker: Speaker;
     type AudioEars;
@@ -136,6 +158,7 @@ pub trait Outside: 'static {
         &self,
         key: [u8; 32],
         sink: Box<dyn AudioSink + Send>,
+        resend_port: u16,
     ) -> Option<(Self::AudioEars, u16, u16)>;
 
     type FeedEars;
@@ -274,6 +297,10 @@ struct AudioStream<S, E> {
     active: Arc<AtomicBool>,
     told_delay_ms: Option<u32>,
     smoothed_delay_ms: Option<f64>,
+    activated: u64,
+    /// Active as the main loop last heard: lanes applies the op first.
+    on: bool,
+    smoothed_ahead_ms: Option<f64>,
     _ears: Option<E>,
 }
 
@@ -384,12 +411,19 @@ pub struct Host<O: Outside> {
     uplinks: HashMap<u32, O::Uplink>,
     taps: HashMap<u32, O::Tap>,
     url_players: HashMap<u32, O::UrlPlayer>,
+    files: HashMap<u32, O::FilePlayer>,
+    /// Players core muted itself, they stay muted when the master mute lifts.
+    url_muted: HashSet<u32>,
+    muted: bool,
+    eq: Option<livi_output_proto::eq::Profile>,
     cameras: HashMap<u32, O::Camera>,
     cameras_watched: bool,
     feed_fans: FeedFans,
     feed_wanted: FeedWanted,
     feed_routes: FeedRoutes,
     helper_feed: Option<O::FeedEars>,
+    activations: u64,
+    told_info: RefCell<Option<(u32, livi_output_proto::audio::AudioInfo)>>,
     visualizer_enabled: bool,
     audio_backlog: Option<(u32, u32)>,
     spectrum: Spectrum,
@@ -412,6 +446,10 @@ impl<O: Outside> Host<O> {
             uplinks: HashMap::new(),
             taps: HashMap::new(),
             url_players: HashMap::new(),
+            files: HashMap::new(),
+            url_muted: HashSet::new(),
+            muted: false,
+            eq: None,
             cameras: HashMap::new(),
             cameras_watched: false,
             feed_fans: Rc::new(RefCell::new(HashMap::new())),
@@ -420,6 +458,8 @@ impl<O: Outside> Host<O> {
             helper_feed: None,
             visualizer_enabled: false,
             audio_backlog: None,
+            activations: 0,
+            told_info: RefCell::new(None),
             spectrum: Spectrum::new(),
             wire,
         }
@@ -461,6 +501,7 @@ impl<O: Outside> Host<O> {
                 }
             }
             OP_PLAY_URL => self.play_url(id, rest),
+            OP_FILE_OPEN => self.open_file(id, rest),
             OP_CAMERA_OPEN => self.open_camera(id, rest),
             OP_CAMERAS_WATCH => self.watch_cameras(),
             OP_PLAY_RATE => {
@@ -474,8 +515,15 @@ impl<O: Outside> Host<O> {
                 }
             }
             OP_PLAY_MUTE => {
-                if let (Some(p), Some(b)) = (self.url_players.get(&id), rest.first()) {
-                    p.set_muted(b & 1 != 0);
+                if let Some(b) = rest.first() {
+                    if b & 1 != 0 {
+                        self.url_muted.insert(id);
+                    } else {
+                        self.url_muted.remove(&id);
+                    }
+                    if let Some(p) = self.url_players.get(&id) {
+                        p.set_muted(self.muted || b & 1 != 0);
+                    }
                 }
             }
             OP_GAMMA => self.set_gamma(id, rest),
@@ -486,7 +534,10 @@ impl<O: Outside> Host<O> {
             OP_SET_ACTIVE => self.set_active_feeder(id, rest),
             OP_AUDIO_OPEN => self.open_audio(id, rest),
             OP_AUDIO_OUTPUT => self.set_audio_output(rest),
+            OP_AUDIO_MUTE => self.set_muted(rest.first().is_some_and(|b| b & 1 != 0)),
+            OP_AUDIO_EQ => self.set_eq(rest),
             OP_AUDIO_STOP => {
+                self.files.remove(&id);
                 self.audio.borrow_mut().remove(&id);
             }
             OP_MIC_OPEN => self.open_uplink(id, rest),
@@ -496,6 +547,17 @@ impl<O: Outside> Host<O> {
             OP_TAP_OPEN => self.open_tap(id, rest),
             OP_TAP_STOP => {
                 self.taps.remove(&id);
+            }
+            OP_AUDIO_ACTIVE => {
+                // Lanes applied it; here only which stream came on last.
+                let on = rest.first().is_some_and(|b| b & 1 != 0);
+                if let Some(a) = self.audio.borrow_mut().get_mut(&id) {
+                    if on && !a.on {
+                        self.activations += 1;
+                        a.activated = self.activations;
+                    }
+                    a.on = on;
+                }
             }
             OP_VISUALIZER => self.set_visualizer_enabled(rest.first().is_some_and(|b| b & 1 != 0)),
             OP_AUDIO_BACKLOG => self.set_audio_backlog(rest),

@@ -31,17 +31,40 @@ struct Lane<S> {
 
 pub(crate) struct Lanes<S> {
     map: Mutex<HashMap<u32, Lane<S>>>,
+    /// The master mute: every lane plays at 0 while it holds, its level kept.
+    muted: AtomicBool,
 }
 
 impl<S: Speaker> Lanes<S> {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             map: Mutex::new(HashMap::new()),
+            muted: AtomicBool::new(false),
         })
     }
 
     fn map(&self) -> MutexGuard<'_, HashMap<u32, Lane<S>>> {
         self.map.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What a lane told level plays at: 0 under the master mute.
+    fn heard(&self, level: Option<f64>) -> Option<f64> {
+        if self.muted.load(Ordering::Relaxed) {
+            Some(0.0)
+        } else {
+            level
+        }
+    }
+
+    pub(crate) fn set_muted(&self, muted: bool) {
+        let map = self.map();
+        self.muted.store(muted, Ordering::Relaxed);
+        for lane in map.values() {
+            if let Some(out) = &lane.out {
+                out.get()
+                    .set_volume(if muted { 0.0 } else { lane.level.unwrap_or(1.0) }, 0);
+            }
+        }
     }
 
     /// Applies what belongs to a lane; true when the main loop needs the op as well.
@@ -70,7 +93,8 @@ impl<S: Speaker> Lanes<S> {
                     lane.active
                         .store(rest.first().is_some_and(|b| b & 1 != 0), Ordering::Relaxed);
                 }
-                false
+                // The main loop keeps which stream came on last.
+                true
             }
             OP_AUDIO_VOLUME => {
                 let Some(level) = rest
@@ -82,10 +106,11 @@ impl<S: Speaker> Lanes<S> {
                 let ms = rest
                     .get(8..12)
                     .map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
-                if let Some(lane) = self.map().get_mut(&id) {
+                let mut map = self.map();
+                if let Some(lane) = map.get_mut(&id) {
                     lane.level = Some(level);
-                    if let Some(out) = &lane.out {
-                        out.get().set_volume(level, ms.into());
+                    if let (Some(out), Some(heard)) = (&lane.out, self.heard(Some(level))) {
+                        out.get().set_volume(heard, ms.into());
                     }
                 }
                 false
@@ -122,7 +147,7 @@ impl<S: Speaker> Lanes<S> {
         let mut map = self.map();
         let lane = map.get_mut(&id)?;
         let speaker = out.get();
-        if let Some(level) = lane.level {
+        if let Some(level) = self.heard(lane.level) {
             speaker.set_volume(level, 0);
         }
         for chunk in lane.pending.drain(..) {
@@ -143,7 +168,7 @@ impl<S: Speaker> Lanes<S> {
     /// outside the lock.
     pub(crate) fn replace(&self, id: u32, out: &Output<S>, speaker: S) -> Arc<S> {
         let map = self.map();
-        if let Some(level) = map.get(&id).and_then(|l| l.level) {
+        if let Some(level) = self.heard(map.get(&id).and_then(|l| l.level)) {
             speaker.set_volume(level, 0);
         }
         out.replace(speaker)

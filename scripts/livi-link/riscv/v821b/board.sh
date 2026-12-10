@@ -1,4 +1,4 @@
-# V821B + AIC8800D80: what the shared rootfs and bundle scripts (common/) take from this board.
+# V821B + AIC8800D80: what the shared rootfs and bundle scripts (scripts/firmware) take from this board.
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BOARD=v821b
 source "$HERE/../common.sh"
@@ -27,6 +27,7 @@ ROOTFS_IMG=$OUT/livi-link-v821b-mtd3.bin
 ROOTFS_SIZE=$((0x480000))  # mtd3, 4.5 MiB
 # The MTD index: 1 = mtd1 (boot image), 3 = mtd3 (rootfs).
 BUNDLE=$OUT/livi-link-v821b.lfwb
+BUNDLE_TARGET=v821b_aic8800d80
 BUNDLE_IMAGES=("1:$OUT/livi-link-v821b-mtd1.bin" "3:$ROOTFS_IMG")
 
 # busybox and hostapd link musl and libnl dynamically here.

@@ -35,15 +35,18 @@ const FROM_OUTSIDE: &str = "external";
 const FROM_DEFAULTS: &str = "default";
 const FROM_LAST_RUN: &str = "saved";
 const RENAMED: [(&str, &str); 1] = [("turn", "turnSignal")];
-const NESTED: [&str; 6] = [
+const NESTED: [&str; 8] = [
     "gps",
     "can",
     CLIMATE,
     "tirePressure",
+    "doors",
+    "seatBelts",
     NOTIFICATION,
     "telltales",
 ];
 const VOLUME_STEP: f64 = 0.005;
+const CALIBRATION: (f64, f64) = (0.5, 1.5);
 
 pub fn merge(snap: &mut Snapshot, patch: &Value) -> Option<Snapshot> {
     let patch = patch.as_object().filter(|p| !p.is_empty())?;
@@ -237,6 +240,9 @@ impl Telemetry {
                 self.core.open_app(app.to_string());
             }
         }
+        if let Some(name) = patch.get("key").and_then(Value::as_str) {
+            self.core.press_key(name.to_string());
+        }
         self.night_modes_from(patch).await;
         self.appearance_setting_from(patch).await;
         let path = self.snap.get("path").cloned();
@@ -256,6 +262,9 @@ impl Telemetry {
         if let Some(level) = changed.get("volume").and_then(Value::as_f64) {
             self.volume_from(level).await;
         }
+        if let Some(name) = changed.get("eqProfile").and_then(Value::as_str) {
+            self.eq_profile_from(name).await;
+        }
         if let Some(dark) = changed.get("darkMode").and_then(Value::as_bool) {
             self.dark_from(dark).await;
         }
@@ -265,6 +274,7 @@ impl Telemetry {
         if let Some(names) = changed.get("evConnectorTypes").and_then(Value::as_array) {
             self.connectors_from(names).await;
         }
+        self.display_from(&changed).await;
         for (key, now) in [
             ("evMaxAcPowerKw", self.core.hub.config().ev_max_ac_power_kw),
             ("evMaxDcPowerKw", self.core.hub.config().ev_max_dc_power_kw),
@@ -341,23 +351,41 @@ impl Telemetry {
         }
     }
 
-    async fn volume_from(&mut self, raw: f64) {
-        if !raw.is_finite() {
-            return;
-        }
-        let level = raw.clamp(0.0, 1.0);
-        if self
+    fn new_volume(&self, raw: f64) -> Option<f64> {
+        let level = raw.is_finite().then(|| raw.clamp(0.0, 1.0))?;
+        let same = self
             .volume
-            .is_some_and(|last| (level - last).abs() < VOLUME_STEP)
-        {
+            .is_some_and(|last| (level - last).abs() < VOLUME_STEP);
+        (!same).then_some(level)
+    }
+
+    async fn hu_volume(&mut self, raw: f64) {
+        let Some(level) = self.new_volume(raw) else {
             return;
-        }
+        };
+        self.volume = Some(level);
+        self.push(&json!({ "volume": level })).await;
+    }
+
+    async fn volume_from(&mut self, raw: f64) {
+        let Some(level) = self.new_volume(raw) else {
+            return;
+        };
         self.volume = Some(level);
         println!(
             "[volume] head unit set to {} % from telemetry",
             (level * 100.0).round()
         );
         self.save(json!({ "huVolume": level })).await;
+    }
+
+    async fn eq_profile_from(&self, name: &str) {
+        let cfg = self.core.hub.config();
+        if cfg.eq_profile == name || !(name.is_empty() || cfg.eq_profiles.contains_key(name)) {
+            return;
+        }
+        println!("[telemetry] eq profile {name:?} from the car");
+        self.save(json!({ "eqProfile": name })).await;
     }
 
     async fn car_type_from(&self, name: &str) {
@@ -383,6 +411,32 @@ impl Telemetry {
             return;
         }
         self.save(json!({ "evConnectorTypes": connectors })).await;
+    }
+
+    async fn display_from(&self, changed: &Snapshot) {
+        let cfg = self.core.hub.config();
+        let mut patch = Map::new();
+        for (key, now, (lo, hi)) in [
+            ("displayBrightness", cfg.display_brightness, (0.0, 1.0)),
+            ("displayGamma", cfg.display_gamma, CALIBRATION),
+            ("displayContrast", cfg.display_contrast, CALIBRATION),
+            ("displayColorR", cfg.display_color_r, CALIBRATION),
+            ("displayColorG", cfg.display_color_g, CALIBRATION),
+            ("displayColorB", cfg.display_color_b, CALIBRATION),
+        ] {
+            if let Some(v) = changed
+                .get(key)
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+                .map(|v| v.clamp(lo, hi))
+                && v != now
+            {
+                patch.insert(key.into(), v.into());
+            }
+        }
+        if !patch.is_empty() {
+            self.save(Value::Object(patch)).await;
+        }
     }
 
     async fn save(&self, patch: Value) {
@@ -469,6 +523,41 @@ async fn listen() -> Option<TcpListener> {
     None
 }
 
+#[cfg(in_process)]
+type HostPatches = (
+    mpsc::UnboundedSender<Value>,
+    std::sync::Mutex<Option<mpsc::UnboundedReceiver<Value>>>,
+);
+
+#[cfg(in_process)]
+static HOST: std::sync::LazyLock<HostPatches> = std::sync::LazyLock::new(|| {
+    let (tx, rx) = mpsc::unbounded_channel();
+    (tx, std::sync::Mutex::new(Some(rx)))
+});
+
+#[cfg(in_process)]
+pub fn telemetry_from_host(json: &str) {
+    match serde_json::from_str::<Value>(json) {
+        Ok(patch @ Value::Object(_)) => {
+            let _ = HOST.0.send(patch);
+        }
+        _ => eprintln!("[telemetry] host sent no object: {json}"),
+    }
+}
+
+#[cfg(in_process)]
+pub async fn forward_host(inside: mpsc::UnboundedSender<Value>) {
+    let taken = HOST.1.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let Some(mut patches) = taken else {
+        return;
+    };
+    while let Some(patch) = patches.recv().await {
+        if inside.send(patch).is_err() {
+            return;
+        }
+    }
+}
+
 pub async fn run(core: Arc<Core>, mut inside: mpsc::UnboundedReceiver<Value>, saved: Saved) {
     let (app, io, mut pushed) = socket(core.hub.watch());
     tokio::spawn(async move {
@@ -491,12 +580,13 @@ pub async fn run(core: Arc<Core>, mut inside: mpsc::UnboundedReceiver<Value>, sa
                 if changed.is_err() {
                     return;
                 }
-                let (mode, dark) = {
+                let (mode, dark, volume) = {
                     let cfg = &state.borrow_and_update().config;
-                    (cfg.appearance_mode, cfg.dark_mode)
+                    (cfg.appearance_mode, cfg.dark_mode, cfg.hu_volume)
                 };
                 t.appearance(mode).await;
                 t.dark_mode(dark).await;
+                t.hu_volume(volume).await;
             }
         }
     }
@@ -527,6 +617,7 @@ mod tests {
             },
             sessions: Default::default(),
             now_playing: Default::default(),
+            audio: None,
             video_playback: None,
             telemetry,
             navigation: Default::default(),
@@ -540,6 +631,11 @@ mod tests {
             cluster: Default::default(),
             dab: Default::default(),
             fm: Default::default(),
+            line: Default::default(),
+            cd: Default::default(),
+            files: Default::default(),
+            library: Default::default(),
+            interaction: None,
             cameras: Vec::new(),
             mfi: Default::default(),
             config,
@@ -639,6 +735,9 @@ mod tests {
         merge(&mut snap, &json!({ "telltales": { "abs": true } }));
         merge(&mut snap, &json!({ "telltales": { "seatBelt": true } }));
         assert_eq!(snap["telltales"], json!({ "abs": true, "seatBelt": true }));
+        merge(&mut snap, &json!({ "doors": { "frontLeft": true } }));
+        merge(&mut snap, &json!({ "doors": { "trunk": true } }));
+        assert_eq!(snap["doors"], json!({ "frontLeft": true, "trunk": true }));
 
         let changed = merge(&mut snap, &json!({ "can": { "id": 1 }, "ts": 7 })).unwrap();
         assert_eq!(
@@ -718,6 +817,11 @@ mod tests {
         assert_eq!(core.hub.config().hu_volume, 1.0);
         assert_eq!(core.hub.watch().borrow().telemetry["volume"], 2.0);
 
+        core.set_config(&json!({ "huVolume": 0.3 })).await.unwrap();
+        t.hu_volume(core.hub.config().hu_volume).await;
+        assert_eq!(core.hub.watch().borrow().telemetry["volume"], 0.3);
+        assert_eq!(core.hub.config().hu_volume, 0.3);
+
         t.appearance(AppearanceMode::Night).await;
         t.appearance(AppearanceMode::Day).await;
         assert_eq!(core.hub.watch().borrow().telemetry["nightMode"], false);
@@ -762,6 +866,31 @@ mod tests {
         assert!(pages.try_recv().is_err());
     }
 
+    #[tokio::test]
+    async fn a_pushed_key_is_pressed_on_every_push() {
+        let dir = TempDir::new();
+        let (senders, mut asks, ..) = crate::projection::ui_channels(PerScreen {
+            main: Front::Livi,
+            cluster: Front::Livi,
+            aux: Front::Livi,
+        });
+        let hub = Hub::new(state(defaults(), Snapshot::new()));
+        let file = ConfigFile::new(dir.0.join("config.json"), dir.0.join("backup.json"));
+        let core = Arc::new(Core::new(hub, file, 0, Arc::new(Notify::new()), senders));
+        let (_, io, _) = socket(core.hub.watch());
+        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+        t.push(&json!({ "key": "zoomIn" })).await;
+        t.push(&json!({ "key": "zoomIn" })).await;
+        t.push(&json!({ "key": 5 })).await;
+        for _ in 0..2 {
+            assert!(matches!(
+                asks.commands.try_recv(),
+                Ok(crate::projection::UiCommand::PressKey(k)) if k == "zoomIn"
+            ));
+        }
+        assert!(asks.commands.try_recv().is_err());
+    }
+
     #[test]
     fn the_app_follows_projection_in_the_path() {
         assert_eq!(projection_app("/projection/maps"), Some("maps"));
@@ -797,6 +926,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn display_calibration_from_outside_goes_into_the_config_within_its_range() {
+        let dir = TempDir::new();
+        let core = core(&dir, defaults());
+        let (_, io, _) = socket(core.hub.watch());
+        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+
+        t.push(&json!({
+            "displayBrightness": 0.4,
+            "displayGamma": 1.2,
+            "displayContrast": 3.0,
+            "displayColorR": 0.9,
+            "displayColorG": "x",
+            "displayColorB": 0.1,
+        }))
+        .await;
+        let cfg = core.hub.config();
+        assert_eq!(
+            (
+                cfg.display_brightness,
+                cfg.display_gamma,
+                cfg.display_contrast,
+                cfg.display_color_r,
+                cfg.display_color_g,
+                cfg.display_color_b
+            ),
+            (0.4, 1.2, 1.5, 0.9, 1.0, 0.5)
+        );
+    }
+
+    #[tokio::test]
     async fn the_car_type_and_connectors_from_the_car_go_into_the_config() {
         let dir = TempDir::new();
         let core = core(&dir, defaults());
@@ -828,6 +987,24 @@ mod tests {
         );
         t.push(&json!({ "evMaxDcPowerKw": 150.5 })).await;
         assert_eq!(core.hub.config().ev_max_dc_power_kw, Some(150.5));
+    }
+
+    #[tokio::test]
+    async fn the_car_picks_an_eq_profile_by_name() {
+        let dir = TempDir::new();
+        let mut cfg = defaults();
+        cfg.eq_profiles
+            .insert("Bass".into(), livi_core_proto::config::EqProfile::default());
+        let core = core(&dir, cfg);
+        let (_, io, _) = socket(core.hub.watch());
+        let mut t = Telemetry::new(core.clone(), io, &Saved::default());
+
+        t.push(&json!({ "eqProfile": "Nope" })).await;
+        assert_eq!(core.hub.config().eq_profile, "");
+        t.push(&json!({ "eqProfile": "Bass" })).await;
+        assert_eq!(core.hub.config().eq_profile, "Bass");
+        t.push(&json!({ "eqProfile": "" })).await;
+        assert_eq!(core.hub.config().eq_profile, "");
     }
 
     #[tokio::test]

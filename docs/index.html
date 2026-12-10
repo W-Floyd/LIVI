@@ -11,7 +11,7 @@
 
     <meta
       name="description"
-      content="Native CarPlay Ultra and Android Auto head unit for Linux, macOS and Android, built in Rust + Slint. Multi-session wired + wireless, zero-copy hardware video, low-latency audio."
+      content="Native CarPlay Ultra and Android Auto head unit for Linux, macOS, Android and iOS, built in Rust + Slint. Multi-session wired + wireless, zero-copy hardware video, low-latency audio."
     />
     <meta property="og:site_name" content="LIVI" />
     <meta property="og:title" content="LIVI - Linux In-Vehicle Infotainment" />
@@ -19,7 +19,7 @@
     <meta property="og:type" content="website" />
     <meta
       property="og:description"
-      content="Native CarPlay Ultra and Android Auto head unit for Linux, macOS and Android, built in Rust + Slint. Multi-session wired + wireless, zero-copy hardware video, low-latency audio."
+      content="Native CarPlay Ultra and Android Auto head unit for Linux, macOS, Android and iOS, built in Rust + Slint. Multi-session wired + wireless, zero-copy hardware video, low-latency audio."
     />
     <meta property="og:image" content="https://f-io.github.io/LIVI/media/banner.png" />
     <meta property="og:image:alt" content="LIVI banner" />
@@ -27,7 +27,7 @@
     <meta name="twitter:title" content="LIVI - Linux In-Vehicle Infotainment" />
     <meta
       name="twitter:description"
-      content="Native CarPlay Ultra and Android Auto head unit for Linux, macOS and Android, built in Rust + Slint. Multi-session wired + wireless, zero-copy hardware video, low-latency audio."
+      content="Native CarPlay Ultra and Android Auto head unit for Linux, macOS, Android and iOS, built in Rust + Slint. Multi-session wired + wireless, zero-copy hardware video, low-latency audio."
     />
     <meta name="twitter:image" content="https://f-io.github.io/LIVI/media/banner.png" />
     <meta name="twitter:image:alt" content="LIVI banner" />
@@ -181,9 +181,9 @@
         </p>
       </header>
 
-      <h1>Apple CarPlay & Android Auto on Linux, macOS and Android</h1>
+      <h1>Apple CarPlay & Android Auto on Linux, macOS, Android and iOS</h1>
 
-      <p><strong>Standalone Apple CarPlay and Android Auto head unit for Linux, macOS and Android</strong></p>
+      <p><strong>Standalone Apple CarPlay and Android Auto head unit for Linux, macOS, Android and iOS</strong></p>
 
       <p>
         LIVI is an open-source <strong>Apple CarPlay and Android Auto head unit</strong> built in
@@ -191,7 +191,7 @@
       </p>
 
       <p>
-        It runs on Linux desktops and embedded boards as well as on macOS and Android. A native
+        It runs on Linux desktops and embedded boards as well as on macOS, Android and iOS. A native
         zero-copy GStreamer pipeline handles hardware-decoded video and low-latency audio.
         Multitouch and D-Pad navigation are built in, and it works even on very small embedded and
         OEM displays.
@@ -201,17 +201,18 @@
       <ul>
         <li><strong>Apple CarPlay Ultra</strong> (wired &amp; wireless) on Linux, Mac and Android</li>
         <li><strong>Android Auto</strong> (wired &amp; wireless) on Linux, Mac and Android, wireless on Mac requires a LIVI Link</li>
-        <li><strong>AirPlay</strong> audio and Screen Mirroring on Linux, Mac and Android</li>
+        <li><strong>AirPlay 2</strong> audio streaming and Screen Mirroring on Linux, Mac and Android</li>
         <li><strong>Multi-session</strong> with live switching between connected phones</li>
         <li><strong>Video in the car</strong> (AirPlay video while parked, no FairPlay-protected content)</li>
         <li>Native, zero-copy video pipeline via GStreamer (hardware-accelerated decoding)</li>
         <li>Main and instrument cluster video</li>
+        <li>Instrument cluster</li>
         <li>Turn-by-turn navigation data</li>
         <li>Climate control in the CarPlay dock</li>
         <li>Radio, Climate and Car apps*</li>
         <li>Extended vehicle data*</li>
-        <li>Car maker themes*</li>
         <li>Now-playing metadata incl. album art</li>
+        <li>Advanced audio signal processing with custom EQ filters and channel delay</li>
         <li>DAB+ radio via USB RTL-SDR</li>
         <li>Unified low-latency audio backend via GStreamer</li>
         <li>Microphone input support for voice assistants and phone calls</li>
@@ -220,6 +221,7 @@
         <li>Full non-touch navigation via D-Pad and button controls</li>
         <li>UI optimized for low-resolution OEM in-car displays</li>
         <li>Hardware-accelerated H.264, H.265, VP9 and AV1</li>
+        <li>Car maker themes*</li>
       </ul>
       <p>* CarPlay Ultra only</p>
 
@@ -242,6 +244,22 @@
       <p style="text-align: center;">
         <img src="media/contrast_gamma.png" alt="Contrast and gamma calibration" width="42%" align="top" />
         <img src="media/color.png" alt="Colour channel calibration" width="42%" align="top" />
+      </p>
+
+      <h2>Digital Signal Processing</h2>
+      <p>LIVI has a parametric EQ to tune the sound to the car.</p>
+      <p>Add as many filters as needed: bell, low shelf and high shelf with 6 or 12 dB/oct, and notch, each with its own frequency, gain and Q. A high pass and a low pass come on top, as Butterworth, Linkwitz-Riley or Bessel with 6 to 48 dB/oct. An overall gain and a separate delay for the left and right channel complete the set, so the stereo image can be centred on the driver.</p>
+      <p>The resulting curve is drawn live while editing, with every filter marked by its number at its frequency.</p>
+      <p>EQs are saved as named sets. The active one applies to every audio stream LIVI plays, and can be switched from the settings or through the telemetry API with <code>eqProfile</code>. Without an active EQ the stage is skipped.</p>
+      <p style="text-align: center;">
+        <img src="media/eq.png" alt="EQ settings" width="42%" align="top" />
+        <img src="media/eq_filters.png" alt="EQ filters" width="42%" align="top" />
+      </p>
+
+      <h2>Dashboard</h2>
+      <p>The Dashboard is LIVI's own instrument cluster: speed, rpm, gear, range, warning lights, turn-by-turn and ETA, over the navigation map or on its own. Switch layouts with a swipe, the page dots or the Cluster Layout key. The values come from the car through the <a href="https://github.com/f-io/LIVI/blob/main/TELEMETRY.md">telemetry API</a>.</p>
+      <p style="text-align: center;">
+        <img src="media/dash.png" alt="Dashboard" width="84%" />
       </p>
 
       <h2>Climate</h2>
@@ -269,6 +287,7 @@
         <li>Raspberry Pi OS Trixie (Pi Zero 2 W, Pi 3, Pi 4, CM4, Pi 5, CM5)</li>
         <li>Other arm64 and x64 Linux devices (AppImage), including non-Pi SoCs</li>
         <li>Mac (arm and intel)</li>
+        <li>iPhone and iPad (iOS and iPadOS, self-signed)</li>
       </ul>
 
       <p>
@@ -324,6 +343,17 @@
       </p>
       <p>
         Without one of these, native CarPlay is unavailable. All Android Auto paths work regardless.
+      </p>
+
+      <h2>AirPlay 2 Audio</h2>
+      <p>
+        Buffered AirPlay 2 audio uses PTP to follow the sender's clock. LIVI binds the PTP ports (319/320)
+        only while a stream is playing. If that fails, e.g. on Android without root, it falls back to the
+        local clock.
+      </p>
+      <p>
+        Realtime streams (Spotify, for example) don't use PTP. LIVI holds the latency the iPhone requests
+        instead.
       </p>
 
       <h2>Build Environment</h2>

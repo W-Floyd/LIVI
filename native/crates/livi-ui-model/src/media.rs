@@ -74,7 +74,8 @@ impl Playback {
         playing: bool,
         now: Instant,
     ) {
-        if track != self.track {
+        let new_track = track != self.track;
+        if new_track {
             self.track = track.to_string();
             self.last_fraction = 0.0;
             self.last_elapsed = 0.0;
@@ -90,7 +91,8 @@ impl Playback {
             self.last_progress = Some(now);
             self.stalled = false;
         }
-        if self.seek_until.is_none_or(|until| now >= until) {
+        let fresh = progressed || resumed || !playing || new_track || self.at.is_none();
+        if fresh && self.seek_until.is_none_or(|until| now >= until) {
             self.live = elapsed_ms.unwrap_or(0.0);
             self.at = Some(now);
         }
@@ -198,6 +200,7 @@ pub struct Radio {
     pub tuned: Option<u32>,
     pub tuned_favorite: bool,
     pub tuned_logo: Option<String>,
+    pub slide: Option<String>,
     pub tuned_initials: String,
     pub tuned_badge: [u8; 3],
     pub stations: Vec<Station>,
@@ -275,6 +278,7 @@ pub fn dab(state: &State) -> Radio {
         active: d.active,
         playing: d.playing,
         text: d.text.clone().unwrap_or_default(),
+        slide: d.slide.clone().filter(|_| d.playing),
         tuned,
         ..Radio::default()
     };
@@ -325,7 +329,7 @@ pub fn fm(state: &State) -> Radio {
     let f = &state.fm;
     let tuned = f.station;
     let mut out = Radio {
-        receiver: state.dab.receiver.is_some(),
+        receiver: f.receiver.is_some(),
         active: f.active,
         playing: f.playing,
         text: f.text.clone().unwrap_or_default(),
@@ -411,6 +415,18 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_position_keeps_the_time_running() {
+        let t0 = Instant::now();
+        let mut p = Playback::default();
+        p.update("a", 60_000.0, Some(1_000.0), true, t0);
+        p.tick(at(t0, 400));
+        p.update("a", 60_000.0, Some(1_000.0), true, at(t0, 500));
+        assert!((p.tick(at(t0, 800)).elapsed_ms - 1_800.0).abs() < 1.0);
+        p.update("a", 60_000.0, Some(1_000.0), false, at(t0, 900));
+        assert!((p.tick(at(t0, 1_000)).elapsed_ms - 1_000.0).abs() < 1.0);
+    }
+
+    #[test]
     fn the_bar_ignores_small_jitter_but_follows_a_jump_back() {
         let t0 = Instant::now();
         let mut p = Playback::default();
@@ -491,9 +507,8 @@ mod tests {
     #[test]
     fn fm_view_from_state() {
         let state = state(json!({
-            "dab": { "receiver": "rtl-sdr" },
             "fm": {
-                "active": true, "station": 98100, "playing": true, "name": "NDR 2",
+                "receiver": "rtl-sdr", "active": true, "station": 98100, "playing": true, "name": "NDR 2",
                 "text": "Moin", "signal": { "quality": 90, "stereo": true, "rds": true },
                 "stations": [
                     { "khz": 89000, "name": "", "hidden": false },

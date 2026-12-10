@@ -6,14 +6,20 @@ exclude = ["vendor"]
 [patch.crates-io]
 femtovg = { path = "vendor/femtovg" }
 i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }
+i-slint-backend-linuxkms = { path = "vendor/i-slint-backend-linuxkms" }
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }
+parley_engine = { path = "vendor/parley_engine" }
 
 [workspace.package]
-version = "10.5.0"
+version = "10.8.0"
 edition = "2024"
 description = "LIVI - Linux In-Vehicle Infotainment"
 homepage = "https://f-io.dev"
 authors = ["Lasse Heitgres"]
 license = "GPL-3.0-or-later"
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(livi_os)"] }
 
 [workspace.lints.clippy]
 dbg_macro = "warn"
@@ -26,7 +32,7 @@ aes = "0.9.4"
 base64 = "0.23.1"
 flate2 = "1.1.11"
 futures-util = "0.3.34"
-glib = "0.22.10"
+glib = "0.22.11"
 glib-unix = "0.22.8"
 gstreamer = "0.25.4"
 gstreamer-app = "0.25.2"
@@ -38,16 +44,17 @@ lzokay-native = "0.2.1"
 nusb = "0.2.9"
 nusb-android = { package = "nusb", git = "https://github.com/f-io/nusb", rev = "10895e1a7c762498324cb1c36a4b67cf60083235" }
 prost = "0.14.6"
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = "1.0.229"
-serde_json = "1.0.154"
-slint = { version = "1.18.1", default-features = false }
-slint-build = "1.18.1"
+serde_json = "1.0.157"
+slint = { version = "1.19.1", default-features = false }
+slint-build = "1.19.1"
 socket2 = "0.6.5"
 thiserror = "2.0.21"
 tokio = "1.54.1"
 tokio-util = "0.7.20"
-uuid = "1.29.2"
-zbus = { version = "6.2.1", default-features = false }
+uuid = "1.29.3"
+zbus = { version = "6.6.0", default-features = false }
 
 iap2-csm = { path = "crates/iap2-csm" }
 iap2-link = { path = "crates/iap2-link" }
@@ -66,12 +73,13 @@ livi-bt-host = { path = "crates/livi-bt-host" }
 livi-core = { path = "crates/livi-core" }
 livi-core-client = { path = "crates/livi-core-client" }
 livi-core-proto = { path = "crates/livi-core-proto" }
-livi-cp = { path = "crates/livi-cp" }
+livi-cp = { path = "crates/livi-cp", default-features = false }
 livi-crypto = { path = "crates/livi-crypto" }
 livi-dab = { path = "crates/livi-dab" }
 livi-fm = { path = "crates/livi-fm" }
-livi-helper = { path = "crates/livi-helper" }
-livi-helper-stack = { path = "crates/livi-helper-stack" }
+livi-helper = { path = "crates/livi-helper", default-features = false }
+livi-helper-stack = { path = "crates/livi-helper-stack", default-features = false }
+livi-helperd = { path = "crates/livi-helperd", default-features = false }
 livi-hfp = { path = "crates/livi-hfp" }
 livi-link-ap = { path = "crates/livi-link-ap" }
 livi-link-hci = { path = "crates/livi-link-hci" }
@@ -82,6 +90,7 @@ livi-media = { path = "crates/livi-media" }
 livi-net = { path = "crates/livi-net" }
 livi-output = { path = "crates/livi-output" }
 livi-output-proto = { path = "crates/livi-output-proto" }
+livi-raon = { path = "crates/livi-raon" }
 livi-rtlsdr = { path = "crates/livi-rtlsdr" }
 livi-screen-stream = { path = "crates/livi-screen-stream" }
 livi-session-io = { path = "crates/livi-session-io" }
@@ -93,6 +102,7 @@ livi-video-player = { path = "crates/livi-video-player" }
 livi-video-view = { path = "crates/livi-video-view" }
 livi-web = { path = "crates/livi-web" }
 livi-wifi = { path = "crates/livi-wifi" }
+livid = { path = "crates/livid" }
 
 # The DAB+ and FM receivers demodulate in real time, also in debug builds.
 [profile.dev.package.livi-dab]

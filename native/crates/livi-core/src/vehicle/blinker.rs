@@ -174,15 +174,18 @@ async fn open(gst: &Output, device: &str) -> Option<Stream> {
         clock_rate: RATE,
         channels: CHANNELS,
         latency_ms: 0,
-        realtime: true,
+        realtime: Some(true),
         fed: true,
+        paced: false,
         device: device.to_string(),
+        resend_port: 0,
     };
     let (id, _, _) = gst.open_audio(&[0; 32], &opts).await;
     if id == 0 {
         return None;
     }
     gst.set_audio_active(id, true);
+    gst.set_sounding(id, true);
     Some(Stream {
         id,
         device: device.to_string(),
@@ -336,8 +339,10 @@ mod tests {
         };
         let mut s = State {
             front: livi,
+            interaction: None,
             sessions: Default::default(),
             now_playing: Default::default(),
+            audio: None,
             video_playback: None,
             navigation: Default::default(),
             precondition: Default::default(),
@@ -351,6 +356,10 @@ mod tests {
             cluster: Default::default(),
             dab: Default::default(),
             fm: Default::default(),
+            line: Default::default(),
+            cd: Default::default(),
+            files: Default::default(),
+            library: Default::default(),
             cameras: Vec::new(),
             mfi: Default::default(),
             config: crate::files::config_file::defaults(),

@@ -3,7 +3,7 @@
 // Additional terms: see NOTICE
 
 //! Which parser, decoder and caps a codec gets. The candidates come out best
-//! first; the caller takes the first one the GStreamer registry knows.
+//! first. The caller takes the first one the GStreamer registry knows.
 
 use core::ffi::CStr;
 
@@ -127,15 +127,25 @@ pub fn desktop_sink(sink_override: Option<&str>) -> &str {
 pub fn sink_chain(sink_override: Option<&str>) -> String {
     #[cfg(target_vendor = "apple")]
     {
-        let _ = sink_override;
-        "glimagesink name=sink sync=false qos=false force-aspect-ratio=false".to_owned()
+        match sink_override.filter(|s| !s.is_empty()) {
+            Some(sink) => format!("{sink} name=sink sync=false"),
+            None => {
+                "glimagesink name=sink sync=false qos=false force-aspect-ratio=false".to_owned()
+            }
+        }
     }
     #[cfg(target_os = "android")]
     {
         let _ = sink_override;
         "glimagesink name=sink sync=false qos=false".to_owned()
     }
-    #[cfg(not(any(target_vendor = "apple", target_os = "android")))]
+    #[cfg(livi_os)]
+    {
+        let _ = sink_override;
+        "appsink name=sink sync=false max-buffers=1 drop=true caps=video/x-raw,format=NV12"
+            .to_owned()
+    }
+    #[cfg(not(any(target_vendor = "apple", target_os = "android", livi_os)))]
     {
         format!("{} name=sink sync=false", desktop_sink(sink_override))
     }
@@ -418,8 +428,12 @@ mod pipeline_tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn the_mac_sink_fills_the_view_and_ignores_the_override() {
-        assert!(sink_chain(Some("fakesink")).starts_with("glimagesink name=sink"));
+    fn the_mac_sink_fills_the_view_unless_replaced() {
+        assert_eq!(
+            sink_chain(Some("fakesink")),
+            "fakesink name=sink sync=false"
+        );
+        assert!(sink_chain(Some("")).starts_with("glimagesink name=sink"));
         assert!(sink_chain(None).contains("force-aspect-ratio=false"));
         assert_eq!(presink("avdec_h264"), "");
     }

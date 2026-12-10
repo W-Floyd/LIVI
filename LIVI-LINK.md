@@ -16,12 +16,13 @@ The provisioning tool probes for the required firmware.
 
 | Firmware                  | SoC             | Wi-Fi / Bluetooth | Wi-Fi                       | PHY rate   | Kernel |
 | ------------------------- | --------------- | ----------------- | --------------------------- | ---------- | ------ |
-| `imx6ul_iw416`            | NXP i.MX6UL     | NXP IW416         | Wi-Fi 4, 1x1, 5 GHz, 40 MHz | 150 Mbit/s | 7.3.4  |
-| `imx6ul_rtl8822cs`        | NXP i.MX6UL     | RTL8822CS         | Wi-Fi 5, 2x2, 5 GHz, 80 MHz | 867 Mbit/s | 7.3.4  |
-| `imx6ul_rtl8822bs`[^nobt] | NXP i.MX6UL     | RTL8822BS         | Wi-Fi 5, 2x2, 5 GHz, 80 MHz | 867 Mbit/s | 7.3.4  |
-| `imx6ul_bcm4354`[^nobt]   | NXP i.MX6UL     | BCM4354           | Wi-Fi 5, 2x2, 5 GHz, 80 MHz | 867 Mbit/s | 7.3.4  |
-| `v821b_aic8800d80`        | Allwinner V821B | AIC8800D80        | Wi-Fi 6, 1x1, 5 GHz, 80 MHz | 600 Mbit/s | 7.3.4  |
-| `ax520_aic8800d80`        | Axera AX520CE   | AIC8800D80        | Wi-Fi 6, 1x1, 5 GHz, 80 MHz | 600 Mbit/s | 7.3.4  |
+| `imx6ul_iw416`            | NXP i.MX6UL     | NXP IW416         | Wi-Fi 4, 1x1, 5 GHz, 40 MHz | 150 Mbit/s | 7.3.8  |
+| `imx6ul_88w8987`          | NXP i.MX6UL     | NXP 88W8987       | Wi-Fi 5, 1x1, 5 GHz, 80 MHz | 433 Mbit/s | 7.3.8  |
+| `imx6ul_rtl8822cs`        | NXP i.MX6UL     | RTL8822CS         | Wi-Fi 5, 2x2, 5 GHz, 80 MHz | 867 Mbit/s | 7.3.8  |
+| `imx6ul_rtl8822bs`[^nobt] | NXP i.MX6UL     | RTL8822BS         | Wi-Fi 5, 2x2, 5 GHz, 80 MHz | 867 Mbit/s | 7.3.8  |
+| `imx6ul_bcm4354`[^nobt]   | NXP i.MX6UL     | BCM4354           | Wi-Fi 5, 2x2, 5 GHz, 80 MHz | 867 Mbit/s | 7.3.8  |
+| `v821b_aic8800d80`        | Allwinner V821B | AIC8800D80        | Wi-Fi 6, 1x1, 5 GHz, 80 MHz | 600 Mbit/s | 7.3.8  |
+| `ax520_aic8800d80`        | Axera AX520CE   | AIC8800D80        | Wi-Fi 6, 1x1, 5 GHz, 80 MHz | 600 Mbit/s | 7.3.8  |
 
 [^nobt]: Wi-Fi only, the module's Bluetooth is not supported yet.
 
@@ -56,6 +57,14 @@ Some i.MX6UL with older kernels offer no network over USB on their vendor firmwa
   <img src="docs/media/livi-link/LL.png" width="600" alt="LIVI Link web interface" />
 </p>
 
+## Wi-Fi
+
+A freshly flashed dongle starts its access point as `LIVI-Link` with the password `livilink`.
+
+When it first connects to LIVI, LIVI sets a unique random password like `abcd-efgh-jkmn-pqrs` on the dongle. The dongle stores it and keeps it, also when LIVI is not running. You can change it at any time in LIVI's settings.
+
+This hardens the dongle against access by anyone who knows the default password. Under normal circumstances no one needs to enter this password by hand, as it is part of the automated session setup of carplay and android auto.
+
 ## Updating
 
 Under **Firmware**, **Check** looks for a newer version and **Update** installs it. With **Nightly** on it checks the nightly builds instead of the latest release. Do not unplug the dongle while it writes. Some dongles restarts twice when an update brings a new kernel.
@@ -87,4 +96,6 @@ that did the install and pick **back to the vendor firmware**. It takes the back
 
 If the dongle does not come up on USB or Wi-Fi, give it 30 seconds, then replug it. A dongle whose system does not come up on first boot stays in a rescue system after the next restart.
 
-It is reachable over USB at `telnet 10.10.10.1` or `nc 10.10.10.1 23`. The logs are under `/tmp` on the dongle. The rescue system can take up to 15 s until the dongle is reachable via USB NCM.
+The rescue system is reachable over USB at `telnet 10.10.10.1` or `nc 10.10.10.1 23`. It can take up to 15 s until the dongle is reachable via USB NCM.
+
+On the LIVI Link firmware the shell is off by default. To turn it on, set `"bindShell": true` in LIVI's `config.json`. LIVI switches it on when the dongle connects. It is off again after every restart of the dongle until LIVI turns it on. The logs are under `/tmp` on the dongle.

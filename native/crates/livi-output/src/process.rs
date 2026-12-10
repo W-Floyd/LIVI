@@ -26,6 +26,14 @@ const CHUNK: usize = 65536;
 const TICK_MS: u64 = 100;
 const STALL_MS: u64 = 500;
 
+fn visualizer_interval_ms() -> u64 {
+    std::env::var("LIVI_SPECTRUM_FPS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|fps| (1..=1000).contains(fps))
+        .map_or(VISUALIZER_INTERVAL_MS, |fps| 1000 / fps)
+}
+
 struct SocketWire {
     sock: Arc<UnixStream>,
     write: Mutex<()>,
@@ -40,7 +48,7 @@ impl Wire for SocketWire {
 }
 
 pub fn run(sock_path: &str, crash_log: &str) {
-    glib::set_prgname(Some("livi-video"));
+    glib::set_prgname(Some(livi_output_proto::VIDEO_APP_ID));
     stamp_stderr();
     livi_video_player::ensure_init();
     arm_crash_handler(crash_log);
@@ -154,7 +162,7 @@ fn attach(sock: UnixStream, hung_up: impl Fn() + 'static) -> Vec<SourceId> {
 
     let visualizer_host = host.clone();
     sources.push(glib::timeout_add_local(
-        std::time::Duration::from_millis(VISUALIZER_INTERVAL_MS),
+        std::time::Duration::from_millis(visualizer_interval_ms()),
         move || {
             visualizer_host.borrow_mut().pump_visualizer();
             ControlFlow::Continue
@@ -170,6 +178,7 @@ fn attach(sock: UnixStream, hung_up: impl Fn() + 'static) -> Vec<SourceId> {
             status_host
                 .borrow_mut()
                 .mend_planes(std::time::Instant::now());
+            status_host.borrow().pump_audio_info();
             ControlFlow::Continue
         },
     ));
@@ -271,11 +280,24 @@ fn is_stamped(line: &str) -> bool {
 
 const SIG_DFL: usize = 0;
 
+#[cfg(not(target_env = "musl"))]
 unsafe extern "C" {
     #[cfg(not(target_env = "musl"))]
     fn backtrace(buffer: *mut *mut c_void, size: c_int) -> c_int;
     #[cfg(not(target_env = "musl"))]
     fn backtrace_symbols_fd(buffer: *const *mut c_void, size: c_int, fd: c_int);
+}
+
+// musl has no execinfo, a crash is reported without its frames.
+#[cfg(target_env = "musl")]
+unsafe fn backtrace(_buffer: *mut *mut c_void, _size: c_int) -> c_int {
+    0
+}
+
+#[cfg(target_env = "musl")]
+unsafe fn backtrace_symbols_fd(_buffer: *const *mut c_void, _size: c_int, _fd: c_int) {}
+
+unsafe extern "C" {
     fn signal(sig: c_int, handler: usize) -> usize;
 }
 

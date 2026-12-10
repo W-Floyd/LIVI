@@ -142,12 +142,23 @@ plugins=(
   libgstosxvideo.dylib
   libgstjpeg.dylib
   libgstvideofilter.dylib
+  libgstvideorate.dylib
+  libgstpng.dylib
+  libgstmultifile.dylib
   # video LIVI fetches from a URL: playbin3, hlsdemux2, souphttpsrc, qtdemux, tsdemux
   libgstplayback.dylib
   libgstadaptivedemux2.dylib
   libgstsoup.dylib
   libgstisomp4.dylib
+  libgstmatroska.dylib
+  libgstavi.dylib
   libgstmpegtsdemux.dylib
+  libgstid3demux.dylib
+  libgstapetag.dylib
+  libgstwavparse.dylib
+  libgstaiff.dylib
+  libgstogg.dylib
+  libgstvorbis.dylib
 )
 
 # PATCHED_APPLEMEDIA (from build-patched-macos.sh) replaces the prebuilt applemedia plugin

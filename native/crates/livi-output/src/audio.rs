@@ -13,6 +13,7 @@ impl<O: Outside> Host<O> {
             return;
         };
         let fed = open.fed;
+        let resend_port = open.resend_port;
         let cfg = AudioConfig {
             codec: open.codec,
             payload_type: open.payload_type,
@@ -20,6 +21,7 @@ impl<O: Outside> Host<O> {
             channels: open.channels,
             latency_ms: open.latency_ms,
             realtime: open.realtime,
+            paced: open.paced,
             device: Some(open.device).filter(|d| !d.is_empty()),
             key,
             codec_data: if open.codec == audio::AudioCodec::AacRaw {
@@ -29,17 +31,11 @@ impl<O: Outside> Host<O> {
             },
         };
 
-        let Some(speaker) = self.outside.create_speaker(&cfg) else {
+        let Some(speaker) = self.fresh_speaker(&cfg) else {
             eprintln!("livi: create audio 0x{id:x} FAILED");
             self.lanes.forget(id);
             return;
         };
-        if self.visualizer_enabled {
-            speaker.set_visualizer_enabled(true);
-        }
-        if let Some((max, target)) = self.audio_backlog {
-            speaker.set_backlog(max, target);
-        }
         let speaker = Output::new(speaker);
 
         let Some(active) = self.lanes.install(id, &speaker) else {
@@ -54,7 +50,10 @@ impl<O: Outside> Host<O> {
         let (ears, data_port, control_port) = if fed {
             (None, 0, 0)
         } else {
-            match self.outside.listen_audio(cfg.key, Box::new(feed)) {
+            match self
+                .outside
+                .listen_audio(cfg.key, Box::new(feed), resend_port)
+            {
                 Some((ears, data, control)) => (Some(ears), data, control),
                 None => {
                     self.lanes.forget(id);
@@ -71,6 +70,9 @@ impl<O: Outside> Host<O> {
                 active,
                 told_delay_ms: None,
                 smoothed_delay_ms: None,
+                activated: 0,
+                on: false,
+                smoothed_ahead_ms: None,
                 _ears: ears,
             },
         );
@@ -100,6 +102,9 @@ impl<O: Outside> Host<O> {
 
     pub(super) fn fresh_speaker(&self, cfg: &AudioConfig) -> Option<O::Speaker> {
         let speaker = self.outside.create_speaker(cfg)?;
+        if self.eq.is_some() {
+            speaker.set_eq(self.eq.as_ref());
+        }
         if self.visualizer_enabled {
             speaker.set_visualizer_enabled(true);
         }
@@ -181,6 +186,25 @@ impl<O: Outside> Host<O> {
         }
     }
 
+    pub(super) fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        self.lanes.set_muted(muted);
+        for (id, p) in &self.url_players {
+            p.set_muted(muted || self.url_muted.contains(id));
+        }
+    }
+
+    pub(super) fn set_eq(&mut self, rest: &[u8]) {
+        let Some(profile) = livi_output_proto::eq::parse(rest) else {
+            eprintln!("livi: eq is malformed");
+            return;
+        };
+        self.eq = profile;
+        for a in self.audio.borrow().values() {
+            a.speaker.get().set_eq(self.eq.as_ref());
+        }
+    }
+
     pub(super) fn set_visualizer_enabled(&mut self, on: bool) {
         self.visualizer_enabled = on;
         self.spectrum.clear();
@@ -224,10 +248,99 @@ impl<O: Outside> Host<O> {
         }
     }
 
+    pub fn pump_audio_info(&self) {
+        let mut streams = self.audio.borrow_mut();
+        let heard = streams
+            .iter_mut()
+            .filter(|(_, a)| a.active.load(Ordering::Relaxed))
+            .max_by_key(|(_, a)| a.activated);
+        let info = heard.and_then(|(id, a)| {
+            let speaker = a.speaker.get();
+            let now = f64::from(speaker.ahead_ms()?);
+            let smoothed = a
+                .smoothed_ahead_ms
+                .map_or(now, |s| s + DELAY_WEIGHT * (now - s));
+            a.smoothed_ahead_ms = Some(smoothed);
+            let (rate, channels) = speaker
+                .decoded()
+                .unwrap_or((a.cfg.clock_rate, a.cfg.channels));
+            let info = audio::AudioInfo {
+                codec: a.cfg.codec,
+                realtime: a.cfg.realtime,
+                rate,
+                channels,
+                ahead_ms: smoothed.round() as u32,
+                target_ms: speaker.target_ms(),
+            };
+            Some((*id, info))
+        });
+        let mut told = self.told_info.borrow_mut();
+        let same = match (&*told, &info) {
+            (None, None) => true,
+            (Some((was_id, was)), Some((id, now))) => {
+                was_id == id
+                    && audio::AudioInfo {
+                        ahead_ms: was.ahead_ms,
+                        ..*now
+                    } == *was
+                    && was.ahead_ms.abs_diff(now.ahead_ms) < DELAY_STEP_MS
+            }
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        match &info {
+            Some((id, i)) => self
+                .wire
+                .reply(REPLY_AUDIO_INFO, *id, &audio::encode_audio_info(i)),
+            None => self.wire.reply(REPLY_AUDIO_INFO, 0, &[]),
+        }
+        *told = info;
+    }
+
     pub fn pump_url_status(&self) {
-        for (id, player) in &self.url_players {
+        let report = |id: u32, tags: Option<audio::FileTags>, status: UrlStatus| {
+            if let Some(tags) = tags {
+                self.wire
+                    .reply(REPLY_FILE_TAGS, id, &audio::file_tags_body(&tags));
+            }
             self.wire
-                .reply(REPLY_URL_STATUS, *id, &url_status_body(&player.status()));
+                .reply(REPLY_URL_STATUS, id, &url_status_body(&status));
+        };
+        for (id, p) in &self.url_players {
+            report(*id, p.take_tags(), p.status());
+        }
+        for (id, p) in &self.files {
+            report(*id, p.take_tags(), p.status());
+        }
+    }
+
+    pub(super) fn open_file(&mut self, id: u32, rest: &[u8]) {
+        let Some((from, path)) = audio::parse_file_body(rest) else {
+            eprintln!("livi: file 0x{id:x} open is malformed");
+            return;
+        };
+        self.files.remove(&id);
+        let Some((speaker, active)) = self
+            .audio
+            .borrow()
+            .get(&id)
+            .map(|a| (a.speaker.clone(), a.active.clone()))
+        else {
+            eprintln!("livi: file 0x{id:x} has no audio stream");
+            return;
+        };
+        let push = Box::new(move |pcm: &[u8]| {
+            if active.load(Ordering::Relaxed) {
+                speaker.get().push_samples(pcm);
+            }
+        });
+        match self.outside.open_file(&path, from, push) {
+            Some(player) => {
+                self.files.insert(id, player);
+            }
+            None => eprintln!("livi: file 0x{id:x} {path} FAILED"),
         }
     }
 }

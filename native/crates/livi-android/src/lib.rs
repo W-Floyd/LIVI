@@ -13,6 +13,7 @@ mod logcat;
 mod media;
 mod planes;
 mod update;
+mod volume;
 
 use std::io;
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -27,10 +28,14 @@ use jni::sys::{jboolean, jfloat, jint};
 use jni::{EnvUnowned, JValue, jni_sig, jni_str};
 use livi_core::{Exit, Helper, Installer, Instance, OutputBackend, Paths, Resources};
 use livi_helper::in_process::{Host, InProcessHelper};
+use livi_helper::uart_module::blink;
+use livi_helper::wireless::{Page, Phones};
+use livi_helper_stack::livi_sock::DropLink;
 use slint::android::AndroidApp;
 use slint::android::android_activity::WindowManagerFlags;
 
 const CORE_START: Duration = Duration::from_secs(15);
+const MODULE_ADDRESS_WAIT: Duration = Duration::from_secs(3);
 
 static CORE: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 static CORE_EXIT: OnceLock<bool> = OnceLock::new();
@@ -50,6 +55,29 @@ fn start(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     );
     let socket = CORE.get_or_init(|| core(&app)).clone()?;
     slint::android::init(app.clone())?;
+    livi_ui::set_media_sink(|playing, audible| {
+        if let Err(e) = media_state(playing, audible) {
+            eprintln!("[android] media state: {e}");
+        }
+    });
+    livi_ui::set_now_playing_sink(|now| {
+        if let Err(e) = now_playing(now) {
+            eprintln!("[android] now playing: {e}");
+        }
+    });
+    livi_ui::set_projection_sink(|projection| {
+        let kind = match projection {
+            Some(livi_ui::Protocol::Carplay) => 1,
+            Some(livi_ui::Protocol::Androidauto) => 2,
+            _ => 0,
+        };
+        if blink::present() {
+            blink::projection(kind);
+        }
+        if let Err(e) = projection_state(kind) {
+            eprintln!("[android] projection: {e}");
+        }
+    });
     livi_ui::run(
         || livi_core_client::wait_for_socket(&socket, CORE_START),
         None,
@@ -74,21 +102,35 @@ fn core(app: &AndroidApp) -> Result<PathBuf, String> {
     let files = app.internal_data_path().ok_or("no app data dir")?;
     let paths = Paths::within(&files, files.join("run"));
     let socket = paths.socket();
+    livi_core::set_device_volume(volume::Volume);
     livi_aaudio::register().map_err(|e| format!("no AAudio elements: {e}"))?;
     livi_aaudio::set_lister(audio::lister());
     livi_video_player::set_views(planes::Planes);
     livi_video_view::set_window(livi_output_proto::SCREENS[0], planes::STAGE);
     livi_video_view::serve(&paths.runtime.join("compositor.ctrl"))
         .map_err(|e| format!("no video control: {e}"))?;
+    let (phones, drop_phone, page_phone): (Phones, DropLink, Page) = if blink::present() {
+        (
+            Arc::new(blink::phones),
+            Arc::new(|mac: String| livi_helper::uart_module::disconnect(&mac).map_err(Into::into)),
+            Arc::new(blink::page),
+        )
+    } else {
+        (
+            Arc::new(bluetooth::phones),
+            Arc::new(|mac| bluetooth::drop(mac).map_err(Into::into)),
+            Arc::new(bluetooth::page),
+        )
+    };
     let host = Host {
         sockets: paths.helper.clone(),
         mfi: files.join("mfi"),
         lockdown: files.join("lockdown"),
         tunnel: iap2_usbmux::Tunnel::new(Arc::new(tun)),
-        phones: Arc::new(bluetooth::phones),
+        phones,
         hotspot: Arc::new(hotspot::open),
-        drop_phone: Arc::new(|mac| bluetooth::drop(mac).map_err(Into::into)),
-        page_phone: Arc::new(bluetooth::page),
+        drop_phone,
+        page_phone,
         bt_keys: files.join("bluetooth-keys"),
     };
     let res = Resources {
@@ -133,6 +175,61 @@ fn call(method: &jni::strings::JNIStr, flag: bool) -> jni::errors::Result<()> {
     activity::with(|env, activity| {
         env.call_method(activity, method, jni_sig!("(Z)V"), &[JValue::Bool(flag)])
             .map(drop)
+    })
+}
+
+fn projection_state(kind: u8) -> jni::errors::Result<()> {
+    activity::with(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!("projection"),
+            jni_sig!("(I)V"),
+            &[JValue::Int(jint::from(kind))],
+        )
+        .map(drop)
+    })
+}
+
+fn media_state(playing: bool, audible: bool) -> jni::errors::Result<()> {
+    activity::with(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!("mediaState"),
+            jni_sig!("(ZZ)V"),
+            &[JValue::Bool(playing), JValue::Bool(audible)],
+        )
+        .map(drop)
+    })
+}
+
+fn now_playing(now: &livi_ui::NowPlaying) -> jni::errors::Result<()> {
+    activity::with(|env, activity| {
+        let title = env.new_string(now.title)?;
+        let artist = env.new_string(now.artist)?;
+        let album = env.new_string(now.album)?;
+        let (art, width, height) = match now.artwork {
+            Some((pixels, w, h)) => (
+                JObject::from(env.byte_array_from_slice(pixels)?),
+                jint::try_from(w).unwrap_or(0),
+                jint::try_from(h).unwrap_or(0),
+            ),
+            None => (JObject::null(), 0, 0),
+        };
+        env.call_method(
+            activity,
+            jni_str!("nowPlaying"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J[BII)V"),
+            &[
+                JValue::Object(&title),
+                JValue::Object(&artist),
+                JValue::Object(&album),
+                JValue::Long(now.duration_ms as i64),
+                JValue::Object(&art),
+                JValue::Int(width),
+                JValue::Int(height),
+            ],
+        )
+        .map(drop)
     })
 }
 
@@ -201,7 +298,24 @@ extern "system" fn Java_dev_fio_livi_LiviActivity_bluetoothAddress<'caller>(
     let address = env
         .with_env(|env| address.try_to_string(env))
         .resolve::<LogErrorAndDefault>();
+    let address = if blink::present() {
+        module_address().unwrap_or(address)
+    } else {
+        address
+    };
     livi_core::set_bt_mac(&address);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_fio_livi_LiviActivity_telemetry<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    json: JString<'caller>,
+) {
+    let json = env
+        .with_env(|env| json.try_to_string(env))
+        .resolve::<LogErrorAndDefault>();
+    livi_core::telemetry_from_host(&json);
 }
 
 #[unsafe(no_mangle)]
@@ -235,15 +349,46 @@ extern "system" fn Java_dev_fio_livi_LiviActivity_surface<'caller>(
 extern "system" fn Java_dev_fio_livi_LiviActivity_key<'caller>(
     _env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
+    keycode: jint,
     scancode: jint,
+    typed: jint,
     down: jboolean,
     repeat: jboolean,
 ) {
-    let Some(code) = u16::try_from(scancode)
-        .ok()
-        .and_then(livi_ui_model::scancode::code)
-    else {
+    let Some(code) = livi_ui_model::keycode::name(keycode, scancode) else {
         return;
     };
-    let _ = slint::invoke_from_event_loop(move || livi_ui::key(code, down, repeat));
+    let typed = u32::try_from(typed)
+        .ok()
+        .filter(|c| *c != 0)
+        .and_then(char::from_u32)
+        .map(String::from);
+    let _ =
+        slint::invoke_from_event_loop(move || livi_ui::key(&code, typed.as_deref(), down, repeat));
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_fio_livi_LiviActivity_media<'caller>(
+    _env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    control: jint,
+) {
+    let _ = slint::invoke_from_event_loop(move || livi_ui::media(control));
+}
+
+fn module_address() -> Option<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if let Some(address) = blink::address()
+            && let Err(late) = tx.send(address)
+        {
+            livi_core::set_bt_mac(&late.0);
+        }
+    });
+    let address = rx.recv_timeout(MODULE_ADDRESS_WAIT).ok();
+    match &address {
+        Some(address) => println!("[blink] phones pair with the module {address}"),
+        None => eprintln!("[blink] the module's address is not known yet"),
+    }
+    address
 }

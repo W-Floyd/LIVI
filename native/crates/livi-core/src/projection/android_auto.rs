@@ -435,8 +435,9 @@ impl AaMedia for GstAaMedia {
             clock_rate: sample_rate,
             channels: channels.min(u32::from(u8::MAX)) as u8,
             latency_ms: 0,
-            realtime: false,
+            realtime: None,
             fed: true,
+            paced: false,
             device: self
                 .state
                 .borrow()
@@ -444,6 +445,7 @@ impl AaMedia for GstAaMedia {
                 .audio_output_device
                 .clone()
                 .unwrap_or_default(),
+            resend_port: 0,
         };
         let fallback = config_level(&self.state.borrow(), kind);
         let (gst, audio, opened) = (self.gst.clone(), self.audio.clone(), self.opened.clone());
@@ -613,6 +615,7 @@ mod tests {
             },
             sessions: Default::default(),
             now_playing: Default::default(),
+            audio: None,
             video_playback: None,
             telemetry: Default::default(),
             navigation: Default::default(),
@@ -626,6 +629,11 @@ mod tests {
             cluster: Default::default(),
             dab: Default::default(),
             fm: Default::default(),
+            line: Default::default(),
+            cd: Default::default(),
+            files: Default::default(),
+            library: Default::default(),
+            interaction: None,
             cameras: Vec::new(),
             mfi: Default::default(),
             config,

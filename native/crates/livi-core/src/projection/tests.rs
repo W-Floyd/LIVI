@@ -13,8 +13,10 @@ use livi_media::output::Output;
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use super::state::now_s;
 use super::*;
 use crate::files::config_file::tests::TempDir;
+use crate::gnss::clock::Pick;
 
 struct Rig {
     dir: TempDir,
@@ -58,10 +60,29 @@ fn the_projection_start_page_shows_a_phone_before_the_ui_reports() {
 fn the_last_start_page_comes_from_the_saved_status() {
     let mut cfg = defaults();
     cfg.start_page = "last".into();
-    assert_eq!(start_page(&cfg, Some("/media/dabplus")), "/media/dabplus");
-    assert_eq!(start_page(&cfg, None), "/");
+    assert_eq!(
+        start_page(&cfg, Some("/media/dabplus"), None),
+        "/media/dabplus"
+    );
+    assert_eq!(start_page(&cfg, None, None), "/");
     cfg.start_page = "/settings".into();
-    assert_eq!(start_page(&cfg, Some("/media")), "/settings");
+    assert_eq!(
+        start_page(&cfg, Some("/media"), Some("/media/cd")),
+        "/settings"
+    );
+}
+
+#[test]
+fn the_media_start_page_opens_the_last_source() {
+    let mut cfg = defaults();
+    cfg.start_page = "/media".into();
+    assert_eq!(start_page(&cfg, None, Some("/media/cd")), "/media/cd");
+    assert_eq!(start_page(&cfg, None, None), "/media");
+    cfg.start_page = "last".into();
+    assert_eq!(
+        start_page(&cfg, Some("/media"), Some("/media/sources")),
+        "/media/sources"
+    );
 }
 
 impl Rig {
@@ -71,6 +92,7 @@ impl Rig {
             front: livi(),
             sessions: Default::default(),
             now_playing: Default::default(),
+            audio: None,
             video_playback: None,
             telemetry: Default::default(),
             navigation: Default::default(),
@@ -84,6 +106,11 @@ impl Rig {
             cluster: Default::default(),
             dab: Default::default(),
             fm: Default::default(),
+            line: Default::default(),
+            cd: Default::default(),
+            files: Default::default(),
+            library: Default::default(),
+            interaction: None,
             cameras: Vec::new(),
             mfi: Default::default(),
             config: defaults(),
@@ -112,6 +139,8 @@ impl Rig {
             telemetry: telemetry_tx,
             settings,
             themes: dir.0.join("themes"),
+            mfi_chip: dir.0.join("mfi-chip.json"),
+            ui_keys: tokio::sync::broadcast::channel(8).0,
         };
         let p = Projection::new(
             hub.clone(),
@@ -201,7 +230,10 @@ impl Rig {
     }
 
     fn now_playing(&self) -> NowPlaying {
-        self.hub.watch().borrow().now_playing.clone()
+        self.p
+            .router
+            .reported(crate::media::Kind::Phone)
+            .unwrap_or_default()
     }
 
     fn navigation(&self) -> Navigation {
@@ -526,33 +558,9 @@ async fn buttons_and_touch_go_to_the_active_phone() {
 }
 
 #[tokio::test]
-async fn the_player_started_last_stops_the_other() {
-    let mut rig = Rig::new();
-    let (tx, mut radio) = mpsc::unbounded_channel();
-    rig.p.radio = Some(tx);
-    rig.connect(1, true);
-    rig.drain();
-    while radio.try_recv().is_ok() {}
-
-    rig.p.follow_players(true, false);
-    rig.p.follow_players(true, true);
-    assert_eq!(
-        rig.drain(),
-        [stack(1, StackCmd::Media(media_button::PAUSE))]
-    );
-    assert!(radio.try_recv().is_err());
-
-    rig.p.follow_players(false, true);
-    rig.p.follow_players(true, true);
-    assert_eq!(radio.try_recv(), Ok(crate::radio::RadioAsk::Stop));
-    assert!(rig.drain().is_empty());
-}
-
-#[tokio::test]
 async fn the_phone_ducks_the_radio_too() {
     let mut rig = Rig::new();
-    let (tx, mut radio) = mpsc::unbounded_channel();
-    rig.p.radio = Some(tx);
+    let mut radio = rig.p.router.register(crate::media::Kind::Radio);
     rig.connect(1, true);
     while radio.try_recv().is_ok() {}
     rig.p.on_event(CpEvent::Duck {
@@ -562,7 +570,7 @@ async fn the_phone_ducks_the_radio_too() {
     });
     assert_eq!(
         radio.try_recv(),
-        Ok(crate::radio::RadioAsk::Duck {
+        Ok(crate::media::Command::Duck {
             level: 0.3,
             ramp_ms: 200
         })
@@ -578,20 +586,19 @@ async fn the_phone_ducks_the_radio_too() {
 #[tokio::test]
 async fn carplay_keeps_the_media_keys_while_the_radio_plays() {
     let mut rig = Rig::new();
-    let (tx, mut radio) = mpsc::unbounded_channel();
-    rig.p.radio = Some(tx);
+    let mut radio = rig.p.router.register(crate::media::Kind::Radio);
     rig.connect(1, true);
     rig.drain();
     while radio.try_recv().is_ok() {}
 
-    rig.p.input(press("KeyN"));
+    rig.p.input(press("n"));
     assert_eq!(rig.drain(), [stack(1, StackCmd::Media(media_button::NEXT))]);
 
     rig.hub.update(|s| {
         s.dab.active = true;
         s.dab.playing = true;
     });
-    rig.p.input(press("KeyN"));
+    rig.p.input(press("n"));
     assert_eq!(rig.drain(), [stack(1, StackCmd::Media(media_button::NEXT))]);
     assert!(
         radio.try_recv().is_err(),
@@ -602,24 +609,16 @@ async fn carplay_keeps_the_media_keys_while_the_radio_plays() {
 #[tokio::test]
 async fn keys_follow_the_bindings() {
     let mut rig = Rig::new();
-    rig.p.input(press("KeyN"));
+    rig.p.input(press("n"));
     assert!(rig.drain().is_empty());
     rig.connect(1, true);
     rig.drain();
 
-    for code in [
-        "ArrowLeft",
-        "Digit1",
-        "KeyN",
-        "KeyA",
-        "KeyV",
-        "KeyH",
-        "KeyQ",
-    ] {
+    for code in ["ArrowLeft", "1", "n", "a", "v", "h", "KeyQ"] {
         rig.p.input(press(code));
     }
     rig.p.input(Input::Key {
-        code: "KeyV".into(),
+        code: "v".into(),
         down: false,
     });
     assert_eq!(
@@ -686,7 +685,7 @@ async fn keys_follow_the_bindings() {
             }),
         ),
         ("Backspace", knob(KnobState { back: true, ..none })),
-        ("KeyH", home()),
+        ("h", home()),
         (
             "KeyJ",
             knob(KnobState {
@@ -698,13 +697,13 @@ async fn keys_follow_the_bindings() {
         ("KeyU", StackCmd::KnobSelect(false)),
         ("KeyI", StackCmd::KnobSelect(true)),
         ("KeyE", StackCmd::KnobSelect(false)),
-        ("KeyP", StackCmd::Media(media_button::PLAY_PAUSE)),
+        ("p", StackCmd::Media(media_button::PLAY_PAUSE)),
         ("KeyX", StackCmd::Media(media_button::PLAY)),
         ("KeyY", StackCmd::Media(media_button::PAUSE)),
-        ("KeyB", StackCmd::Media(media_button::PREV)),
-        ("KeyR", StackCmd::Telephony(telephony_button::DROP)),
-        ("Digit0", StackCmd::Telephony(telephony_button::KEY0)),
-        ("Digit9", StackCmd::Telephony(telephony_button::KEY0 + 9)),
+        ("b", StackCmd::Media(media_button::PREV)),
+        ("r", StackCmd::Telephony(telephony_button::DROP)),
+        ("0", StackCmd::Telephony(telephony_button::KEY0)),
+        ("9", StackCmd::Telephony(telephony_button::KEY0 + 9)),
         ("KeyM", StackCmd::Telephony(telephony_button::STAR)),
         ("KeyG", StackCmd::Telephony(telephony_button::POUND)),
         ("KeyO", StackCmd::Telephony(telephony_button::HOOK_SWITCH)),
@@ -715,7 +714,7 @@ async fn keys_follow_the_bindings() {
     }
     rig.p.input(press("KeyC"));
     assert_eq!(rig.hub.watch().borrow().cluster.layout, "livi.clusterOnly");
-    rig.p.input(press("KeyS"));
+    rig.p.input(press("s"));
     rig.p.input(press("KeyW"));
     assert!(rig.drain().is_empty());
 }
@@ -791,7 +790,7 @@ async fn the_cluster_follows_the_phone_and_tells_it_livis_own_choice() {
     let mut rig = Rig::new();
     rig.connect(1, true);
     rig.drain();
-    rig.p.input(press("KeyT"));
+    rig.p.input(press("t"));
     assert!(
         rig.drain().is_empty(),
         "the phone draws no theme, it gets no layout"
@@ -825,7 +824,7 @@ async fn the_cluster_follows_the_phone_and_tells_it_livis_own_choice() {
         "only the session in front counts"
     );
 
-    rig.p.input(press("KeyT"));
+    rig.p.input(press("t"));
     assert_eq!(cluster(&rig).layout, "livi.clusterFull");
     let to_phone = StackCmd::ClusterLayout(ui_sync::Layout {
         id: "livi.clusterFull".into(),
@@ -845,6 +844,61 @@ async fn a_select_key_clicks() {
     assert_eq!(rig.drain(), [stack(1, StackCmd::KnobSelect(true))]);
     tokio::time::sleep(SELECT_RELEASE * 2).await;
     assert_eq!(rig.drain(), [stack(1, StackCmd::KnobSelect(false))]);
+}
+
+#[tokio::test]
+async fn the_telemetry_presses_a_binding_by_its_name() {
+    let mut rig = Rig::new();
+    rig.connect(1, true);
+    rig.want(Front::Projection);
+    rig.drain();
+    let mut cfg = rig.hub.config();
+    cfg.bindings.zoom_in = String::new();
+    rig.p.on_config(&cfg);
+    rig.drain();
+    rig.want(Front::Cluster);
+    rig.drain();
+    rig.p.press_named("zoomIn");
+    rig.p.press_named("zoomOut");
+    rig.p.press_named("nothing");
+    assert_eq!(
+        rig.drain(),
+        [
+            stack(1, StackCmd::MapZoom { zoom_in: true }),
+            stack(1, StackCmd::MapZoom { zoom_in: false }),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_named_navigation_key_moves_the_livi_ui_while_it_is_in_front() {
+    let mut rig = Rig::new();
+    rig.connect(1, true);
+    let mut keys = rig.p.ui_keys.subscribe();
+    rig.want(Front::Livi);
+    rig.drain();
+    rig.p.press_named("down");
+    rig.p.press_named("zoomIn");
+    assert_eq!(keys.try_recv().ok().as_deref(), Some("down"));
+    assert!(keys.try_recv().is_err());
+    assert_eq!(rig.drain(), [stack(1, StackCmd::MapZoom { zoom_in: true })]);
+    rig.want(Front::Projection);
+    rig.drain();
+    rig.p.press_named("down");
+    assert!(keys.try_recv().is_err());
+    assert!(!rig.drain().is_empty());
+}
+
+#[tokio::test]
+async fn a_named_home_behind_livi_opens_the_projection_in_the_ui() {
+    let mut rig = Rig::new();
+    rig.connect(1, false);
+    let mut keys = rig.p.ui_keys.subscribe();
+    rig.want(Front::Livi);
+    rig.drain();
+    rig.p.press_named("home");
+    assert_eq!(keys.try_recv().ok().as_deref(), Some("home"));
+    assert!(rig.drain().is_empty());
 }
 
 #[tokio::test]
@@ -1015,6 +1069,15 @@ async fn now_playing_follows_the_phone_in_front() {
             elapsed_ms: Some(20.0),
             playing: Some(false),
             artwork: Some("AAAA".into()),
+            player: Some(livi_core_proto::state::Player::Phone),
+            can: livi_core_proto::state::MediaCaps {
+                pause: true,
+                next: true,
+                previous: true,
+                seek: true,
+                ..Default::default()
+            },
+            ..Default::default()
         }
     );
 
@@ -1183,6 +1246,42 @@ async fn with_no_phone_a_setting_goes_live_once_the_settings_sit_still() {
     rig.p.apply_idle();
     assert!(!rig.hub.apply_pending());
     assert!(!restarted(&rig).await);
+}
+
+#[tokio::test]
+async fn with_no_phone_the_screen_waits_for_apply() {
+    let mut rig = Rig::new();
+    let waiting = |rig: &Rig| rig.hub.watch().borrow().system.apply_pending;
+    rig.settings(|c| c.screen_width_mm.main = 344);
+    rig.drain();
+    assert_eq!(rig.p.apply_due, None);
+    assert!(waiting(&rig));
+    rig.settings(|c| c.wireless_aa_enabled = true);
+    rig.p.apply_idle();
+    assert!(rig.hub.apply_pending());
+    assert_eq!(rig.hub.applied().borrow().screen_width_mm.main, 0);
+    assert!(restarted(&rig).await);
+    rig.drain();
+
+    rig.p.apply_settings();
+    assert!(!rig.hub.apply_pending());
+    assert!(!waiting(&rig));
+    assert!(!restarted(&rig).await);
+    assert!(rig.drain().is_empty(), "no phone to drop");
+}
+
+#[tokio::test]
+async fn applying_only_the_screen_keeps_the_phones() {
+    let mut rig = Rig::new();
+    rig.connect(1, true);
+    rig.drain();
+    rig.settings(|c| c.display_rotation.main = 90);
+    assert!(rig.hub.watch().borrow().system.apply_pending);
+    rig.drain();
+    rig.p.apply_settings();
+    assert_eq!(rig.hub.applied().borrow().display_rotation.main, 90);
+    assert!(!restarted(&rig).await);
+    assert!(rig.drain().is_empty(), "the sessions stay");
 }
 
 #[tokio::test]
@@ -1750,18 +1849,18 @@ async fn android_auto_touches_land_on_its_stream_and_the_voice_key_is_held() {
         )]
     );
 
-    rig.p.input(press("KeyV"));
+    rig.p.input(press("v"));
     rig.p.input(Input::Key {
-        code: "KeyV".into(),
+        code: "v".into(),
         down: false,
     });
     rig.p.input(Input::Key {
-        code: "KeyN".into(),
+        code: "n".into(),
         down: false,
     });
     for code in [
-        "Digit7",
-        "Digit0",
+        "7",
+        "0",
         "KeyQ",
         "ArrowLeft",
         "ArrowRight",
@@ -1770,16 +1869,7 @@ async fn android_auto_touches_land_on_its_stream_and_the_voice_key_is_held() {
     ] {
         rig.p.input(press(code));
     }
-    for code in [
-        "Backspace",
-        "KeyH",
-        "KeyP",
-        "KeyN",
-        "KeyB",
-        "KeyA",
-        "KeyR",
-        "KeyS",
-    ] {
+    for code in ["Backspace", "h", "p", "n", "b", "a", "r", "s"] {
         rig.p.input(press(code));
     }
     rig.p.media(MediaControl::Pause);
@@ -2218,6 +2308,15 @@ async fn an_iphone_mac_is_not_taken_for_an_unnamed_android_auto_session() {
 }
 
 fn airplay(rig: &mut Rig, id: u64, name: &str) -> UnboundedReceiver<AirplayCommand> {
+    airplay_from(rig, id, name, None)
+}
+
+fn airplay_from(
+    rig: &mut Rig,
+    id: u64,
+    name: &str,
+    controller: Option<&str>,
+) -> UnboundedReceiver<AirplayCommand> {
     let (remote, commands) = AirplayRemote::channel();
     rig.p.on_ap(ApEvent::Started {
         id,
@@ -2225,6 +2324,7 @@ fn airplay(rig: &mut Rig, id: u64, name: &str) -> UnboundedReceiver<AirplayComma
         peer: AirplaySender {
             name: Some(name.into()),
             model: None,
+            controller_id: controller.map(str::to_string),
         },
         remote,
     });
@@ -2261,8 +2361,8 @@ async fn media_keys_reach_the_airplay_sender() {
     rig.p.media(MediaControl::PlayPause);
     rig.p.media(MediaControl::Next);
     rig.p.media(MediaControl::Prev);
-    rig.p.key("KeyN", true);
-    rig.p.key("KeyN", false);
+    rig.p.key("n", true);
+    rig.p.key("n", false);
     rig.p.seek(61_500);
     let mut sent = Vec::new();
     while let Ok(c) = commands.try_recv() {
@@ -2304,4 +2404,135 @@ async fn a_mirror_shows_what_carplay_on_the_same_phone_plays() {
     assert_eq!(rig.now_playing().title.as_deref(), Some("Car"));
     rig.meta(1, json!({ "type": "nowplaying", "title": "Next" }));
     assert_eq!(rig.now_playing().title.as_deref(), Some("Next"));
+}
+
+#[tokio::test]
+async fn an_airplay_phone_is_one_entry_that_outlives_its_session() {
+    use livi_core_proto::state::DeviceStatus;
+
+    let mut rig = Rig::new();
+    airplay_from(&mut rig, 1, "LaPhone", Some("c1"));
+    let list = listed(&rig);
+    assert_eq!(list.len(), 1);
+    assert_eq!(
+        (
+            list[0].id.as_str(),
+            list[0].name.as_deref(),
+            list[0].protocol
+        ),
+        ("c1", Some("LaPhone"), Some(Protocol::Airplay))
+    );
+    assert_eq!(list[0].session, Some(1));
+
+    rig.p.on_ap(ApEvent::Ended { id: 1 });
+    let list = listed(&rig);
+    assert_eq!(list.len(), 1);
+    assert_eq!(
+        (list[0].status, list[0].session),
+        (DeviceStatus::Offline, None)
+    );
+
+    airplay_from(&mut rig, 2, "LaPhone", Some("c1"));
+    assert_eq!(listed(&rig).len(), 1);
+    rig.p.select_device("c1");
+    assert!(rig.p.sessions[0].active);
+}
+
+#[tokio::test]
+async fn airplay_joins_the_phone_carplay_paired() {
+    let mut rig = Rig::new();
+    rig.p.on_event(CpEvent::Connected {
+        id: 1,
+        wired: false,
+        controller_id: Some("c1".into()),
+    });
+    rig.device(1, false, "AA:BB:CC:DD:EE:01", "cc:dd:ee:ff:00:01");
+    rig.p.on_event(CpEvent::Disconnected { id: 1 });
+
+    airplay_from(&mut rig, 7, "LaPhone", Some("c1"));
+    let list = listed(&rig);
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(
+        (list[0].id.as_str(), list[0].protocol, list[0].session),
+        ("aa:bb:cc:dd:ee:01", Some(Protocol::Carplay), Some(1))
+    );
+}
+
+#[tokio::test]
+async fn carplay_folds_in_the_entry_airplay_started() {
+    let mut rig = Rig::new();
+    airplay_from(&mut rig, 7, "LaPhone", Some("c1"));
+    rig.p.on_ap(ApEvent::Ended { id: 7 });
+    rig.p.on_event(CpEvent::Connected {
+        id: 1,
+        wired: false,
+        controller_id: Some("c1".into()),
+    });
+    rig.device(1, false, "AA:BB:CC:DD:EE:01", "cc:dd:ee:ff:00:01");
+    let list = listed(&rig);
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(
+        (list[0].id.as_str(), list[0].protocol),
+        ("aa:bb:cc:dd:ee:01", Some(Protocol::Carplay))
+    );
+}
+
+#[tokio::test]
+async fn a_local_video_waits_for_park_and_shows_its_playback() {
+    let mut rig = Rig::new();
+    let cfg = rig.p.config_seen.clone();
+    let car = |v: Value| v.as_object().cloned().unwrap();
+    let now = |rig: &Rig| {
+        let s = rig.hub.watch().borrow().clone();
+        (s.sessions.held, s.video_playback.map(|v| v.position_ms))
+    };
+    let local = Some(VideoPlayback {
+        playing: true,
+        position_ms: 4000.0,
+        duration_ms: Some(9000.0),
+    });
+    rig.p.on_state(cfg.clone(), car(json!({ "gear": "D" })));
+    assert_eq!(now(&rig), (false, None));
+    rig.p.on_local_video(local);
+    assert_eq!(now(&rig), (true, Some(4000.0)));
+    rig.p.on_state(cfg.clone(), car(json!({ "gear": "P" })));
+    assert_eq!(now(&rig), (false, Some(4000.0)));
+    rig.p.on_local_video(None);
+    assert_eq!(now(&rig), (false, None));
+}
+
+#[tokio::test]
+async fn a_picked_clock_waits_for_apply() {
+    let mut rig = Rig::new();
+    let waiting = |rig: &Rig| rig.hub.watch().borrow().system.apply_pending;
+    assert!(!waiting(&rig));
+    let today = livi_base::time::local(now_s());
+    let back = Pick::Date {
+        year: today.year,
+        month: today.month,
+        day: today.day,
+    };
+    rig.p.hold_clock(Pick::Date {
+        year: 2030,
+        month: 6,
+        day: 1,
+    });
+    assert!(waiting(&rig));
+    rig.p.hold_clock(back);
+    assert!(!waiting(&rig), "the date back to today is no change");
+    rig.p.hold_clock(Pick::Time {
+        hour: 7,
+        minute: 45,
+        second: 30,
+    });
+    rig.p.hold_clock(Pick::Date {
+        year: 2030,
+        month: 6,
+        day: 1,
+    });
+    assert!(waiting(&rig));
+    rig.p.apply_idle();
+    assert!(waiting(&rig), "only apply sets the clock");
+    rig.p.hold_clock(back);
+    assert!(waiting(&rig), "a picked time always sets the seconds");
 }

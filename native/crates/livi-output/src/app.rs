@@ -5,7 +5,10 @@
 pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--probe") {
-        println!("{}", crate::gst::probe());
+        // livi-core stops reading after its deadline: a late answer has nobody to go to, and
+        // println! would panic on the closed pipe (an abort and a core dump each time).
+        use std::io::Write;
+        let _ = writeln!(std::io::stdout(), "{}", crate::gst::probe());
         return;
     }
 

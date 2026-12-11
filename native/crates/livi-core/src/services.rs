@@ -3,8 +3,8 @@
 // Additional terms: see NOTICE
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use livi_core_proto::aa_events::{AaHelperEvent, RemoteCommand};
@@ -155,27 +155,12 @@ impl Services {
             .map(|l| livi_cp::net::local_port(l.local_addr()));
         let receiver = cfg
             .airplay_enabled
-            .then(|| {
-                crate::projection::airplay::bind(
-                    &identity,
-                    &accessory,
-                    match cfg.car_play_source_version.trim() {
-                        "" => livi_core_proto::config::defaults().car_play_source_version,
-                        s => s.to_string(),
-                    },
-                )
-            })
+            .then(|| bind_airplay(&identity, &accessory, &cfg))
             .flatten();
-        let mirror = receiver
-            .as_ref()
-            .map(crate::projection::airplay::Receiver::mirror);
-        let mirror_features = receiver
-            .as_ref()
-            .map(crate::projection::airplay::Receiver::features);
-        if let (Some(f), Some(codecs)) = (&mirror_features, livi_media::output::board_codecs()) {
-            crate::projection::airplay::offer_hevc(f, android_auto::codecs(&codecs).hevc);
-        }
-        let announced = mirror_features.clone();
+        // What the helper announces of the receiver while AirPlay is on: set once
+        // the receiver is bound, at start or when the setting first turns on.
+        let announce: Announce = Arc::new(Mutex::new(receiver.as_ref().map(announced)));
+        let helper_announce = announce.clone();
         let helper_restart = Arc::new(Notify::new());
         let applied = hub.applied();
         let env_identity = identity.clone();
@@ -191,16 +176,17 @@ impl Services {
                     let cfg = applied.borrow().clone();
                     let start =
                         helper::helper_start(&cfg, &env_identity, &env_accessory, airplay_port);
+                    let mirror = cfg
+                        .airplay_enabled
+                        .then(|| helper_announce.lock().unwrap().clone())
+                        .flatten();
                     livi_core_proto::helper::HelperStart {
-                        mirror: mirror.clone().map(|m| livi_core_proto::helper::Mirror {
+                        mirror: mirror.map(|(m, f)| livi_core_proto::helper::Mirror {
                             name: livi_core_proto::helper::mirror_name(&start.settings.car_name),
-                            txt: match &announced {
-                                Some(f) => livi_core_proto::features::with_features(
-                                    &m.txt,
-                                    f.load(Ordering::Relaxed),
-                                ),
-                                None => m.txt.clone(),
-                            },
+                            txt: livi_core_proto::features::with_features(
+                                &m.txt,
+                                f.load(Ordering::Relaxed),
+                            ),
                             ..m
                         }),
                         ..start
@@ -250,22 +236,59 @@ impl Services {
         let video = VideoPlane::new(gst.clone(), ctrl.clone());
         let (airplay_events_tx, airplay_events) = mpsc::unbounded_channel();
         let airplay_audio = crate::projection::airplay::ApAudio::new(gst.clone());
-        if let Some(receiver) = receiver {
-            crate::projection::airplay::start(
-                receiver,
-                user_data,
-                &identity,
-                &paths.helper.carplay,
-                gst.clone(),
-                crate::projection::airplay::Airplay {
-                    plane: airplay_plane.clone(),
-                    audio: airplay_audio.clone(),
-                    events: airplay_events_tx,
-                    hub: hub.clone(),
-                    settings: settings.clone(),
-                },
+        let start_airplay = {
+            let (user_data, identity, carplay) = (
+                user_data.to_path_buf(),
+                identity.clone(),
+                paths.helper.carplay.clone(),
             );
+            let (gst, plane, audio, hub, settings) = (
+                gst.clone(),
+                airplay_plane.clone(),
+                airplay_audio.clone(),
+                hub.clone(),
+                settings.clone(),
+            );
+            move |receiver| {
+                crate::projection::airplay::start(
+                    receiver,
+                    &user_data,
+                    &identity,
+                    &carplay,
+                    gst.clone(),
+                    crate::projection::airplay::Airplay {
+                        plane: plane.clone(),
+                        audio: audio.clone(),
+                        events: airplay_events_tx.clone(),
+                        hub: hub.clone(),
+                        settings: settings.clone(),
+                    },
+                )
+            }
+        };
+        let started = receiver.is_some();
+        // The probe's codecs reach only a receiver bound at start; one bound later
+        // takes the board's (bind_airplay).
+        let mirror_features = announce.lock().unwrap().as_ref().map(|(_, f)| f.clone());
+        if let Some(receiver) = receiver {
+            start_airplay(receiver);
         }
+        tokio::spawn(follow_airplay(
+            hub.applied(),
+            cfg.airplay_enabled,
+            started,
+            announce,
+            helper_restart.clone(),
+            {
+                let (identity, accessory) = (identity.clone(), accessory.clone());
+                move |cfg: &Config| {
+                    let receiver = bind_airplay(&identity, &accessory, cfg)?;
+                    let a = announced(&receiver);
+                    start_airplay(receiver);
+                    Some(a)
+                }
+            },
+        ));
 
         let (host_ready, host_ready_rx) = watch::channel(compositor.is_none());
         let display = compositor.is_some().then(|| ctrl.ui());
@@ -846,6 +869,69 @@ async fn follow_screen_mm(hub: Arc<Hub>) {
     }
 }
 
+type Announce = Arc<Mutex<Option<(livi_core_proto::helper::Mirror, Arc<AtomicU64>)>>>;
+
+fn bind_airplay(
+    identity: &livi_cp::identity::Identity,
+    accessory: &str,
+    cfg: &Config,
+) -> Option<crate::projection::airplay::Receiver> {
+    let receiver = crate::projection::airplay::bind(
+        identity,
+        accessory,
+        match cfg.car_play_source_version.trim() {
+            "" => livi_core_proto::config::defaults().car_play_source_version,
+            s => s.to_string(),
+        },
+    )?;
+    if let Some(codecs) = livi_media::output::board_codecs() {
+        crate::projection::airplay::offer_hevc(
+            &receiver.features(),
+            android_auto::codecs(&codecs).hevc,
+        );
+    }
+    Some(receiver)
+}
+
+fn announced(
+    receiver: &crate::projection::airplay::Receiver,
+) -> (livi_core_proto::helper::Mirror, Arc<AtomicU64>) {
+    (receiver.mirror(), receiver.features())
+}
+
+/// The AirPlay setting, applied while running: the receiver is bound the
+/// first time it turns on (it is not unbound: off only stops announcing it),
+/// and the helper restarts so its announcement follows the setting.
+async fn follow_airplay(
+    mut applied: watch::Receiver<Config>,
+    mut last: bool,
+    mut started: bool,
+    announce: Announce,
+    restart: Arc<Notify>,
+    mut bind: impl FnMut(&Config) -> Option<(livi_core_proto::helper::Mirror, Arc<AtomicU64>)>
+    + Send
+    + 'static,
+) {
+    while applied.changed().await.is_ok() {
+        let cfg = applied.borrow_and_update().clone();
+        if cfg.airplay_enabled == last {
+            continue;
+        }
+        last = cfg.airplay_enabled;
+        if last && !started {
+            match bind(&cfg) {
+                Some(a) => {
+                    *announce.lock().unwrap() = Some(a);
+                    started = true;
+                }
+                None => continue,
+            }
+        }
+        println!("[core] AirPlay {}", if last { "on" } else { "off" });
+        restart.notify_one();
+    }
+}
+
 async fn follow_display_mode(mut applied: watch::Receiver<Config>, ctrl: CompositorControl) {
     let mut last = None;
     loop {
@@ -1037,6 +1123,49 @@ mod tests {
             Some(UiCommand::Media(MediaControl::PlayPause))
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn airplay_setting_applies_while_running() {
+        let mirror = livi_core_proto::helper::Mirror {
+            name: "LIVI Mirror".into(),
+            port: 7000,
+            txt: vec![],
+        };
+        let (tx, rx) = watch::channel(Config {
+            airplay_enabled: false,
+            ..defaults()
+        });
+        let announce: Announce = Arc::new(Mutex::new(None));
+        let restart = Arc::new(Notify::new());
+        let binds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        tokio::spawn(follow_airplay(
+            rx,
+            false,
+            false,
+            announce.clone(),
+            restart.clone(),
+            {
+                let (binds, mirror) = (binds.clone(), mirror.clone());
+                move |_: &Config| {
+                    binds.fetch_add(1, Ordering::Relaxed);
+                    Some((mirror.clone(), Arc::new(AtomicU64::new(0))))
+                }
+            },
+        ));
+        // On, off, on: bound once, announced from the first on, the helper
+        // restarted at each change.
+        for on in [true, false, true] {
+            tx.send_modify(|c| c.airplay_enabled = on);
+            tokio::time::timeout(Duration::from_secs(1), restart.notified())
+                .await
+                .expect("helper restart");
+            assert_eq!(binds.load(Ordering::Relaxed), 1);
+            assert_eq!(
+                announce.lock().unwrap().as_ref().map(|(m, _)| m),
+                Some(&mirror)
+            );
+        }
     }
 
     #[test]

@@ -88,7 +88,7 @@ fn a_plane_outliving_its_compositor_frees_its_frames_when_dropped() {
     let before = open_fds();
     for round in 0..8 {
         let mut shell = compositor(&cmd);
-        let player = Player::new(VideoCodec::H264, 0, &[]).unwrap();
+        let player = Player::new(0, VideoCodec::H264, 0, &[]).unwrap();
         player.start();
         play(&player, &aus[..20]);
         let _ = shell.kill();

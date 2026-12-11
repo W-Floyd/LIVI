@@ -69,6 +69,7 @@
 //! | scheduledChargingMode, scheduled*   | ✓    | ·            | ·               | ·             |
 //! | evScheduleWrites, evScheduleWrite   | ✓    | ·            | ·               | ·             |
 //! | acChargingCurrentPct, evChargeWrite*| ✓    | ·            | ·               | ·             |
+//! | utilityMode, evUtilityWrites        | ✓    | ·            | ·               | ·             |
 //! | rangeMaxElectricKm                  | ✓    | ·            | ✓ (electric)    | ✓ (electric)  |
 //! | batteryPct, batteryTempC            | ·    | ·            | ·               | ✓             |
 //! | chargePort, chargeKw                | ·    | ·            | ·               | ✓             |
@@ -306,6 +307,11 @@ pub struct TelemetrySnapshot {
     pub ev_charge_writes: Option<bool>,
     /// How the car integration's last charge change went.
     pub ev_charge_write: Option<EvScheduleWrite>,
+    /// The car's utility mode is on, as it reports it.
+    pub utility_mode: Option<bool>,
+    /// The car integration turns utility mode on (`SetEvCharge` `utilityMode`, go-micomd's
+    /// micom-livi `-ev-utility-writes`); its outcome is `evChargeWrite`'s.
+    pub ev_utility_writes: Option<bool>,
     /// The range on a full battery.
     /// Values: e.g. 450
     pub range_max_electric_km: Option<f64>,
@@ -709,6 +715,8 @@ mod tests {
             ev_schedule_writes: Some(true),
             ac_charging_current_pct: Some(90.0),
             ev_charge_writes: Some(true),
+            utility_mode: Some(true),
+            ev_utility_writes: Some(true),
             ev_charge_write: Some(EvScheduleWrite {
                 id: 4,
                 state: "failed".into(),
@@ -772,6 +780,8 @@ mod tests {
             ("evScheduleWrites", json!(true)),
             ("acChargingCurrentPct", json!(90.0)),
             ("evChargeWrites", json!(true)),
+            ("utilityMode", json!(true)),
+            ("evUtilityWrites", json!(true)),
             (
                 "evChargeWrite",
                 json!({ "id": 4, "state": "failed", "why": "the on-board charger is not ready" }),

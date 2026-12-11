@@ -26,7 +26,8 @@ const SETTINGS := {
 	battery_conditioning = {read = "batteryConditioningMode", write = "core", frames = "set 0x0C62 (micom-livi -precondition); read item 0x63"},
 	winter_mode = {proposed = "winterMode", write = "", frames = "set 0x0C18 [2]; read item 0x44, 0x8C1A [6]"},
 	v2l_limit = {proposed = "v2lDischargeLimitPct", write = "", frames = "set 0x0C5A; read item 0x50"},
-	utility_mode = {proposed = "utilityMode", write = "", frames = "set 0x0C5D; read item 0x58, 0x59"},
+	# The car reports it only on change: off is not known until it has been on.
+	utility_mode = {read = "utilityMode", write = "utility", unreported_ok = true, frames = "set 0x0C5D; read item 0x58, 0x59"},
 }
 const AC_CURRENT := ["max", "reduced", "min"]
 ## The AC current's choices as the car's % of the charger's.
@@ -89,6 +90,9 @@ static func blocked(id: String, t: Dictionary) -> String:
 		"charge":
 			if t.get("evChargeWrites") != true:
 				return "Read only: the car link does not set charging (micom-livi -ev-charge-writes)"
+		"utility":
+			if t.get("evUtilityWrites") != true:
+				return "Read only: the car link does not set utility mode (micom-livi -ev-utility-writes)"
 		_:
 			return ""
 	if Drive.moving:
@@ -125,8 +129,9 @@ static func failed(kind := "schedule") -> String:
 	return ""
 
 
+## Utility mode rides the charge settings' request (SetEvCharge `utilityMode`).
 static func _section(kind: String) -> String:
-	return "evCharge" if kind == "charge" else "evSchedule"
+	return "evCharge" if kind in ["charge", "utility"] else "evSchedule"
 
 
 ## Sends a change; "" when it went, else why not.
@@ -142,6 +147,8 @@ static func write(id: String, v: Variant) -> String:
 		"charge":
 			var pct: int = AC_CURRENT_PCT[v] if id == "ac_current" else roundi(float(v))
 			return Core.act({kind = "setEvCharge", set = {CHARGE_KEYS[id]: pct}})
+		"utility":
+			return Core.act({kind = "setEvCharge", set = {utilityMode = bool(v)}})
 	return "no path to the car for %s (%s)" % [id, SETTINGS[id].frames]
 
 

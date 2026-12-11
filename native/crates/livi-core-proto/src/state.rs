@@ -636,6 +636,7 @@ pub struct EvChargeRequest {
 }
 
 /// What to change, in %; each named setting goes to the car alone, the rest left as it has them.
+/// Or utility mode on, alone (telemetry `evUtilityWrites`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EvChargeEdit {
@@ -645,6 +646,9 @@ pub struct EvChargeEdit {
     pub charge_limit_dc_pct: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charging_current_pct: Option<u8>,
+    /// Only on: the car keeps utility mode until it is restarted, and nothing turns it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utility_mode: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -660,6 +664,15 @@ pub const EV_CHARGING_CURRENTS: [u8; 3] = [100, 90, 60];
 impl EvChargeEdit {
     /// Why the car could not take it, if so: stock's page offers limits of 50 to 100 % in tens.
     pub fn check(&self) -> Result<(), String> {
+        if let Some(on) = self.utility_mode {
+            return match (on, self.utility_only()) {
+                (_, false) => Err("utility mode goes alone".into()),
+                (false, _) => {
+                    Err("utility mode only turns on: the car's start button turns it off".into())
+                }
+                (true, true) => Ok(()),
+            };
+        }
         let mut bad = Vec::new();
         for (what, l) in [
             ("AC", self.charge_limit_ac_pct),
@@ -682,6 +695,14 @@ impl EvChargeEdit {
             true => Ok(()),
             false => Err(bad.join("; ")),
         }
+    }
+
+    /// Utility mode and nothing else.
+    pub fn utility_only(&self) -> bool {
+        self.utility_mode.is_some()
+            && self.charge_limit_ac_pct.is_none()
+            && self.charge_limit_dc_pct.is_none()
+            && self.charging_current_pct.is_none()
     }
 }
 

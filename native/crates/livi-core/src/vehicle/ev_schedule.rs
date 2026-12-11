@@ -47,12 +47,11 @@ pub fn charge_request(
     set: EvChargeEdit,
     now: u64,
 ) -> Result<EvChargeRequest, String> {
-    gate(
-        telemetry,
-        "evChargeWrites",
-        "the charge settings",
-        s.request.is_some(),
-    )?;
+    let (writes, what) = match set.utility_only() {
+        true => ("evUtilityWrites", "utility mode"),
+        false => ("evChargeWrites", "the charge settings"),
+    };
+    gate(telemetry, writes, what, s.request.is_some())?;
     set.check()?;
     let id = s.last.as_ref().map_or(0, |l| l.id) + 1;
     Ok(EvChargeRequest { id, at: now, set })
@@ -279,6 +278,10 @@ mod tests {
             charge_limit_ac_pct: Some(pct),
             ..Default::default()
         };
+        let utility = |on| EvChargeEdit {
+            utility_mode: Some(on),
+            ..Default::default()
+        };
         let current = |pct| EvChargeEdit {
             charging_current_pct: Some(pct),
             ..Default::default()
@@ -353,6 +356,41 @@ mod tests {
                 writes.clone(),
                 EvChargeEdit::default(),
                 Err("nothing to change"),
+            ),
+            // Utility mode: its own word, alone, and only on.
+            (
+                &EvCharge::default(),
+                json!({ "evUtilityWrites": true, "gear": "P" }),
+                utility(true),
+                Ok(1),
+            ),
+            (
+                &EvCharge::default(),
+                writes.clone(),
+                utility(true),
+                Err("does not set utility mode"),
+            ),
+            (
+                &EvCharge::default(),
+                json!({ "evUtilityWrites": true, "gear": "D" }),
+                utility(true),
+                Err("in D"),
+            ),
+            (
+                &EvCharge::default(),
+                json!({ "evUtilityWrites": true }),
+                utility(false),
+                Err("only turns on"),
+            ),
+            (
+                &EvCharge::default(),
+                json!({ "evUtilityWrites": true, "evChargeWrites": true }),
+                EvChargeEdit {
+                    charge_limit_ac_pct: Some(80),
+                    utility_mode: Some(true),
+                    ..Default::default()
+                },
+                Err("utility mode goes alone"),
             ),
         ] {
             let got = charge_request(s, &tel(t.clone()), set.clone(), 100);

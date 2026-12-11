@@ -140,8 +140,16 @@ steps:
       shell.get_node("EvLive/EvSettings")._refresh(true)
       await runner.frames(2)
   - tap: { node: EvLive/EvSettings/Rows/List/v2l_limit/Lines/Line/Stepper/Minus }
-  - tap: { node: EvLive/EvSettings/Rows/List/utility_mode/Lines/Line/Act }
   - gdscript: |
-      var want := [["v2l_limit", 20.0], ["utility_mode", true]]
+      var want := [["v2l_limit", 20.0]]
       if str(EvSettingsLink.written) != str(want):
           return "sent %s" % [EvSettingsLink.written]
+  # Utility mode has its path: SetEvCharge, once the car link says it sends it (-ev-utility-writes).
+  - expect_node: { path: EvLive/EvSettings/Rows/List/utility_mode/Lines/Line/Act, disabled: true }
+  - set: { core: { telemetry: { evUtilityWrites: true } } }
+  - wait: { frames: 2 }
+  - tap: { node: EvLive/EvSettings/Rows/List/utility_mode/Lines/Line/Act }
+  - expect_action: { SetEvCharge: { set: { utilityMode: true } } }
+  - set: { core: { telemetry: { utilityMode: true } } }
+  - wait: { frames: 2 }
+  - expect_node: { path: EvLive/EvSettings/Rows/List/utility_mode/Lines/Line/Act, disabled: true, text: "On" }

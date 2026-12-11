@@ -20,7 +20,7 @@ const MINUTE_STEP := 10
 const READS := ["telemetry", "config", "precondition", "evSchedule", "evCharge"]
 ## Telemetry the rows show beyond the settings' own fields.
 const ALSO := ["batteryConditioning", "batteryConditioningError", "preconditionState", "preconditionWhy",
-	"evScheduleWrites", "evChargeWrites", "chargerReady"]
+	"evScheduleWrites", "evChargeWrites", "evUtilityWrites", "chargerReady"]
 
 var section := "charging"
 
@@ -534,7 +534,7 @@ func _utility_row() -> Control:
 	# Stock turns it off only with the start button; READY and Park to turn it on.
 	act.disabled = not _live(id) or v == true
 	act.pressed.connect(func(): if not _rows.dragged: _send(id, true))
-	return _row(id, "Utility mode", _why(id, "Parked and READY. Off with the start button."), act, null, null, _lock(id))
+	return _row(id, "Utility mode", "Parked and READY. Off with the start button.", act, null, null, _lock(id))
 
 
 # ---- controls ----

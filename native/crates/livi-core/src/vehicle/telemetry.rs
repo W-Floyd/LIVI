@@ -464,6 +464,10 @@ fn navigation_api(s: &State) -> Value {
         serde_json::to_value(&s.ev_charge.request).unwrap_or(Value::Null),
     );
     nav.insert(
+        "carUnitsRequest".into(),
+        serde_json::to_value(&s.car_units.request).unwrap_or(Value::Null),
+    );
+    nav.insert(
         "appearance".into(),
         serde_json::to_value(s.appearance).unwrap_or(Value::Null),
     );
@@ -624,6 +628,7 @@ mod tests {
             precondition: Default::default(),
             ev_schedule: Default::default(),
             ev_charge: Default::default(),
+            car_units: Default::default(),
             appearance: None,
             system: Default::default(),
             devices: Default::default(),

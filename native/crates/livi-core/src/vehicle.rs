@@ -6,6 +6,7 @@ pub mod aa_telemetry;
 pub mod blinker;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod car_bridge;
+pub mod car_units;
 pub mod cp_telemetry;
 pub mod ev_schedule;
 pub mod precondition;

@@ -120,6 +120,7 @@ pub fn schema() -> Node {
                 vec![text_choice("km/h", "kmh"), text_choice("mph", "mph")],
             )
             .icon("speedUnit")
+            .synced_with_car("carUnitWrites")
             .display_value()
             .page(Label::new("settings.speedUnit", "Speed Unit")),
             Node::select(
@@ -131,6 +132,7 @@ pub fn schema() -> Node {
                 ],
             )
             .icon("temperatureUnit")
+            .synced_with_car("carUnitWrites")
             .display_value()
             .page(Label::new("settings.temperatureUnit", "Temperature Unit")),
             Node::select(

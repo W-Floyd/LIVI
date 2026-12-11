@@ -70,6 +70,8 @@
 //! | evScheduleWrites, evScheduleWrite   | ✓    | ·            | ·               | ·             |
 //! | acChargingCurrentPct, evChargeWrite*| ✓    | ·            | ·               | ·             |
 //! | utilityMode, evUtilityWrites        | ✓    | ·            | ·               | ·             |
+//! | carSpeedUnit, carTemperatureUnit    | ✓    | ·            | ·               | ·             |
+//! | carUnitWrites, carUnitsWrite        | ✓    | ·            | ·               | ·             |
 //! | rangeMaxElectricKm                  | ✓    | ·            | ✓ (electric)    | ✓ (electric)  |
 //! | batteryPct, batteryTempC            | ·    | ·            | ·               | ✓             |
 //! | chargePort, chargeKw                | ·    | ·            | ·               | ✓             |
@@ -312,6 +314,17 @@ pub struct TelemetrySnapshot {
     /// The car integration turns utility mode on (`SetEvCharge` `utilityMode`, go-micomd's
     /// micom-livi `-ev-utility-writes`); its outcome is `evChargeWrite`'s.
     pub ev_utility_writes: Option<bool>,
+    /// The car's speed and distance unit, as it last reported it (after a change, wherever made).
+    /// Values: SpeedUnit
+    pub car_speed_unit: Option<crate::config::SpeedUnit>,
+    /// The car's temperature unit, as it last reported it.
+    /// Values: TemperatureUnit
+    pub car_temperature_unit: Option<crate::config::TemperatureUnit>,
+    /// The car integration sets the car's units (go-micomd's micom-livi `-usm-unit-writes`):
+    /// LIVI's `speedUnit` and `temperatureUnit` then go to the car, and follow what it reports.
+    pub car_unit_writes: Option<bool>,
+    /// How the car integration's last units change went.
+    pub car_units_write: Option<EvScheduleWrite>,
     /// The range on a full battery.
     /// Values: e.g. 450
     pub range_max_electric_km: Option<f64>,
@@ -717,6 +730,14 @@ mod tests {
             ev_charge_writes: Some(true),
             utility_mode: Some(true),
             ev_utility_writes: Some(true),
+            car_speed_unit: Some(crate::config::SpeedUnit::Mph),
+            car_temperature_unit: Some(crate::config::TemperatureUnit::Fahrenheit),
+            car_unit_writes: Some(true),
+            car_units_write: Some(EvScheduleWrite {
+                id: 2,
+                state: "confirmed".into(),
+                why: None,
+            }),
             ev_charge_write: Some(EvScheduleWrite {
                 id: 4,
                 state: "failed".into(),
@@ -782,6 +803,13 @@ mod tests {
             ("evChargeWrites", json!(true)),
             ("utilityMode", json!(true)),
             ("evUtilityWrites", json!(true)),
+            ("carSpeedUnit", json!("mph")),
+            ("carTemperatureUnit", json!("fahrenheit")),
+            ("carUnitWrites", json!(true)),
+            (
+                "carUnitsWrite",
+                json!({ "id": 2, "state": "confirmed", "why": null }),
+            ),
             (
                 "evChargeWrite",
                 json!({ "id": 4, "state": "failed", "why": "the on-board charger is not ready" }),

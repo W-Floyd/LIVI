@@ -148,6 +148,7 @@ pub async fn run(
         precondition: Default::default(),
         ev_schedule: Default::default(),
         ev_charge: Default::default(),
+        car_units: Default::default(),
         appearance: None,
         system: livi_core_proto::state::System {
             start_page: start,
@@ -188,6 +189,7 @@ pub async fn run(
     tokio::spawn(system::wifi_options::follow(core.clone()));
     tokio::spawn(vehicle::precondition::follow(core.clone()));
     tokio::spawn(vehicle::ev_schedule::follow(core.clone()));
+    tokio::spawn(vehicle::car_units::follow(core.clone()));
     let (inside, inside_rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(vehicle::telemetry::run(core.clone(), inside_rx, saved));
     tokio::spawn(gnss::run(core.clone(), inside.clone()));

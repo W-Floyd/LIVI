@@ -27,6 +27,9 @@ pub struct State {
     pub ev_schedule: EvSchedule,
     #[serde(default)]
     pub ev_charge: EvCharge,
+    /// The user's change of the car's units on its way to the car. Runtime only.
+    #[serde(default)]
+    pub car_units: CarUnits,
     /// Day or night as the shell shows it, for the car's own displays to match (GET /navigation
     /// `appearance`). Runtime only: none while no shell has said, or since it left.
     #[serde(default)]
@@ -84,6 +87,7 @@ impl State {
             "precondition" => self.precondition = read(value)?,
             "evSchedule" => self.ev_schedule = read(value)?,
             "evCharge" => self.ev_charge = read(value)?,
+            "carUnits" => self.car_units = read(value)?,
             "appearance" => self.appearance = read(value)?,
             "system" => self.system = read(value)?,
             "devices" => self.devices = read(value)?,
@@ -649,6 +653,35 @@ pub struct EvChargeEdit {
     /// Only on: the car keeps utility mode until it is restarted, and nothing turns it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub utility_mode: Option<bool>,
+}
+
+/// The user's change of the units the car shows (its cluster's speed and distance, its
+/// temperatures) on its way to the car, as `EvSchedule`: GET /navigation `carUnitsRequest`,
+/// telemetry `carUnitsWrite`. Runtime only.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CarUnits {
+    pub request: Option<CarUnitsRequest>,
+    pub last: Option<EvScheduleOutcome>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CarUnitsRequest {
+    pub id: u64,
+    /// Unix seconds.
+    pub at: u64,
+    pub set: CarUnitsEdit,
+}
+
+/// The units to set, each as LIVI's own setting names it; the rest left as the car has them.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CarUnitsEdit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_unit: Option<crate::config::SpeedUnit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_unit: Option<crate::config::TemperatureUnit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -99,6 +99,7 @@ impl Rig {
             precondition: Default::default(),
             ev_schedule: Default::default(),
             ev_charge: Default::default(),
+            car_units: Default::default(),
             appearance: None,
             system: Default::default(),
             devices: Default::default(),

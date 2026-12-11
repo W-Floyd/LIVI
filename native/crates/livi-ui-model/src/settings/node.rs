@@ -191,6 +191,9 @@ pub struct Node {
     pub display_value: bool,
     pub shown: Shown,
     pub hidden: Option<Condition>,
+    /// The telemetry flag under which the car holds this setting too and follows it: the row's
+    /// value then says so.
+    pub synced: Option<&'static str>,
 }
 
 impl Node {
@@ -204,6 +207,7 @@ impl Node {
             display_value: false,
             shown: Shown::Plain,
             hidden: None,
+            synced: None,
         }
     }
 
@@ -294,6 +298,12 @@ impl Node {
 
     pub fn at_path(mut self, path: &'static str) -> Self {
         self.path = path;
+        self
+    }
+
+    /// Kept in step with the car while telemetry `flag` is true.
+    pub fn synced_with_car(mut self, flag: &'static str) -> Self {
+        self.synced = Some(flag);
         self
     }
 

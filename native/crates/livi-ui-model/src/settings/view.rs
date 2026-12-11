@@ -426,10 +426,14 @@ fn row(node: &Node, state: &Value, t: &Strings) -> Row {
         kind,
         label: label(t, &node.label),
         icon: node.icon.and_then(settings_icon),
-        value: if node.display_value || kind == RowKind::KeyBinding {
-            display(node, state, t)
-        } else {
-            String::new()
+        value: match (node.display_value || kind == RowKind::KeyBinding)
+            .then(|| display(node, state, t))
+        {
+            Some(v) if node.synced.is_some_and(|f| state["telemetry"][f] == true) => {
+                format!("{v} · {}", t.t("settings.syncedWithCar", "car"))
+            }
+            Some(v) => v,
+            None => String::new(),
         },
         checked: raw.as_bool().unwrap_or(false),
         level: as_f64(raw).unwrap_or(1.0).clamp(0.0, 1.0) as f32,
@@ -780,6 +784,29 @@ mod tests {
             panic!("{keys:?} is a list");
         };
         rows
+    }
+
+    #[test]
+    fn units_the_car_follows_say_so() {
+        let value = |label: &str, state: &Value| {
+            list(&["car"], state)
+                .into_iter()
+                .find(|r| r.label == label)
+                .map(|r| r.value)
+                .unwrap()
+        };
+        for (writes, speed, temperature) in [
+            (json!(true), "mph · car", "°F · car"),
+            (json!(false), "mph", "°F"),
+            (Value::Null, "mph", "°F"),
+        ] {
+            let state = json!({
+                "config": { "speedUnit": "mph", "temperatureUnit": "fahrenheit" },
+                "telemetry": { "carUnitWrites": writes },
+            });
+            assert_eq!(value("Speed Unit", &state), speed, "{writes}");
+            assert_eq!(value("Temperature Unit", &state), temperature, "{writes}");
+        }
     }
 
     #[test]

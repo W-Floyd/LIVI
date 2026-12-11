@@ -69,7 +69,9 @@ steps:
   - expect_node: { path: EvLive/ChargerLabel/Row0/charger_value, text: "394" }
   - expect_node: { path: EvLive/ChargerLabel/Row0/charger_unit, text: ft }
   # Back to metric, live.
-  - set: { core: { config: { speedUnit: kmh, temperatureUnit: celsius }, navigation: { chargingStop: { distanceM: 740 } } } }
+  - set: {
+      core: { config: { speedUnit: kmh, temperatureUnit: celsius }, navigation: { chargingStop: { distanceM: 740 } } },
+    }
   - wait: { frames: 2 }
   - expect_node: { path: EvLive/RangeOn/Row1/on_value, text: "148" }
   - expect_node: { path: EvLive/RangeOn/Row1/on_unit, text: km }

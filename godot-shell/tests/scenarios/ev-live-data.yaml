@@ -37,7 +37,17 @@ steps:
   # The blower runs and the car sends both ranges: climate on lit, the road on to climate off.
   # (A set goes leaf by leaf: the climate object first.)
   - set: { core: { telemetry: { climate: {} } } }
-  - set: { core: { telemetry: { fuelPct: 80, rangeKm: 320, rangeClimateOffKm: 330, climate: { source: car, fanLevel: 3, on: true } }, navigation: { chargingStop: { distanceM: 90000 } } } }
+  - set: {
+      core: {
+        telemetry: {
+          fuelPct: 80,
+          rangeKm: 320,
+          rangeClimateOffKm: 330,
+          climate: { source: car, fanLevel: 3, on: true },
+        },
+        navigation: { chargingStop: { distanceM: 90000 } },
+      },
+    }
   - wait: { frames: 2 }
   - expect_node: { path: EvLive/Battery/Row1/battery_value, text: "80" }
   - expect_node: { path: EvLive/RangeOn/Row1/on_value, text: "320" }
@@ -146,7 +156,18 @@ steps:
   # The page is kept between visits: what changed while away shows on the next, at once.
   - page: home
   - set: { core: { telemetry: { climate: {} } } }
-  - set: { core: { telemetry: { fuelPct: 64, rangeKm: 250, rangeClimateOffKm: 270, climatePowerW: 1200, climate: { source: car, fanLevel: 2, on: true } }, navigation: { chargingStop: { distanceM: 12000 } } } }
+  - set: {
+      core: {
+        telemetry: {
+          fuelPct: 64,
+          rangeKm: 250,
+          rangeClimateOffKm: 270,
+          climatePowerW: 1200,
+          climate: { source: car, fanLevel: 2, on: true },
+        },
+        navigation: { chargingStop: { distanceM: 12000 } },
+      },
+    }
   - wait: { frames: 2 }
   - theme: { reduced_motion: false }
   - page: ev_live

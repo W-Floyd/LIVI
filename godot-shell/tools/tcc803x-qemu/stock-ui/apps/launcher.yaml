@@ -16,19 +16,27 @@ screens:
     expect: { activity: "com.android.launcher3/.*AppsMenu", ui: [title_text] }
   users-manual:
     expect: { activity: "com.android.settings/.*WebManualSub" }
-  home-apps-menu:   # the status bar menu: display off, edit home icons, the web manual
+  home-apps-menu: # the status bar menu: display off, edit home icons, the web manual
     expect: { activity: "launcher3", dialog: true }
   edit-home-icons:
     expect: { activity: "com.hkmc.system.app.homesetting/" }
-  ev-from-widget:   # the home page's EV widget opens the EV app (its pages: ../../stock-ui.yaml)
+  ev-from-widget: # the home page's EV widget opens the EV app (its pages: ../../stock-ui.yaml)
     expect: { activity: "com.hkmc.daudio.app.ev3/.*MainActivity" }
-  user-profile:     # the status bar's profile picture
+  user-profile: # the status bar's profile picture
     expect: { activity: "userprofile/.*UserProfileMainActivity", ui: [list_userprofile_main] }
 
 transitions:
   - from: home
     to: home-apps
-    do: [{ wait: 5 }, { key: HOME }, { wait: 4 }, { key: HOME }, { wait: 4 }, { shell: "input swipe 1700 400 200 400 300" }, { wait: 5 }]
+    do: [
+      { wait: 5 },
+      { key: HOME },
+      { wait: 4 },
+      { key: HOME },
+      { wait: 4 },
+      { shell: "input swipe 1700 400 200 400 300" },
+      { wait: 5 },
+    ]
   - { from: home-apps, to: home-apps-more, do: [{ shell: "input swipe 1700 400 200 400 300" }, { wait: 4 }] }
   - { from: home-apps-more, to: users-manual, do: [{ tap_id: app_box_1 }, { wait: 8 }] }
   - { from: home-apps, to: home-apps-menu, do: [{ tap: [474, 44] }, { wait: 4 }] }

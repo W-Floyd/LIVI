@@ -36,9 +36,9 @@ mod spectrum;
 pub mod ui_plane;
 mod video;
 
+pub use app::main;
 pub use lanes::Inlet;
 use lanes::Lanes;
-pub use app::main;
 
 use livi_output_proto::ops::*;
 use spectrum::Spectrum;

@@ -8,12 +8,12 @@ systemd (OpenRC units are shipped too).
 
 What the shell needs there:
 
-| piece | from | package |
-|---|---|---|
-| Godot 4.7 runtime | Alpine testing `godot` 4.7.2 (armv7 exists; see Engine) | `godot` |
-| `liblivi_godot_shell.so`, the project, launcher, units | `ext/`, `project/`, this directory | `livi-shell` |
-| `livi-core`, `livi-output`, `livi-helperd` | `native/` | `livi-core` |
-| a host compositor for the DRM device | Alpine `cage` | `cage` |
+| piece                                                  | from                                                    | package      |
+| ------------------------------------------------------ | ------------------------------------------------------- | ------------ |
+| Godot 4.7 runtime                                      | Alpine testing `godot` 4.7.2 (armv7 exists; see Engine) | `godot`      |
+| `liblivi_godot_shell.so`, the project, launcher, units | `ext/`, `project/`, this directory                      | `livi-shell` |
+| `livi-core`, `livi-output`, `livi-helperd`             | `native/`                                               | `livi-core`  |
+| a host compositor for the DRM device                   | Alpine `cage`                                           | `cage`       |
 
 ## Cross build on the Mac (or Linux), no Docker
 

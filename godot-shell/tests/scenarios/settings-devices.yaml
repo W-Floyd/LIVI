@@ -11,7 +11,17 @@ steps:
       core:
         config: { darkMode: true, appearanceMode: auto }
         devices:
-          - { id: a, name: iPhone, protocol: carplay, lastTransport: wifi, status: active, batteryLevel: 54, batteryCharging: true, signalStrength: 3, session: 1 }
+          - {
+              id: a,
+              name: iPhone,
+              protocol: carplay,
+              lastTransport: wifi,
+              status: active,
+              batteryLevel: 54,
+              batteryCharging: true,
+              signalStrength: 3,
+              session: 1,
+            }
           - { id: b, model: Pixel 8, protocol: androidauto, lastTransport: usb, status: offline, session: 2 }
         fm:
           stations:

@@ -12,7 +12,10 @@ steps:
   - set: { core: { telemetry: { chargeLimitAcPct: 90, chargeLimitDcPct: 100, chargerReady: true } } }
   - tap: { node: EvLive/Settings }
   - expect_node: { path: EvLive/EvSettings, visible: "true", section: charging }
-  - expect_node: { path: EvLive/EvSettings/Rows/List/Note, text: "Read only: the car link does not set charging (micom-livi -ev-charge-writes)" }
+  - expect_node: {
+      path: EvLive/EvSettings/Rows/List/Note,
+      text: "Read only: the car link does not set charging (micom-livi -ev-charge-writes)",
+    }
   - expect_node: { path: EvLive/EvSettings/Rows/List/charge_limit_ac/Lines/Line/Tag/Label, text: "Read only" }
   - expect_node: { path: EvLive/EvSettings/Rows/List/charge_limit_ac/Lines/Line/Stepper/Minus, disabled: true }
   - expect_node: { path: EvLive/EvSettings/Rows/List/ac_current/Lines/Line/Tag/Label, text: "Read only" }
@@ -23,8 +26,15 @@ steps:
   - expect_node: { path: EvLive/EvSettings/Rows/List/charge_limit_ac/Lines/Line/Stepper/Minus, disabled: false }
   - expect_node: { path: EvLive/EvSettings/Rows/List/charge_limit_ac/Lines/Line/Stepper/Plus, disabled: false }
   - expect_node: { path: EvLive/EvSettings/Rows/List/charge_limit_dc/Lines/Line/Stepper/Plus, disabled: true }
-  - expect_node: { path: EvLive/EvSettings/Rows/List/ac_current/Lines/Line/Text/Detail, text: "Not reported by the car yet" }
-  - expect_node: { path: EvLive/EvSettings/Rows/List/ac_current/Lines/Line/Choice/reduced, disabled: false, button_pressed: false }
+  - expect_node: {
+      path: EvLive/EvSettings/Rows/List/ac_current/Lines/Line/Text/Detail,
+      text: "Not reported by the car yet",
+    }
+  - expect_node: {
+      path: EvLive/EvSettings/Rows/List/ac_current/Lines/Line/Choice/reduced,
+      disabled: false,
+      button_pressed: false,
+    }
   - gdscript: |
       if shell.get_node("EvLive/EvSettings/Rows/List").has_node("Note"):
           return "a note while every row takes a change"
@@ -44,7 +54,10 @@ steps:
       Core.fake_set("evCharge", {request = null, last = {id = 1, ok = false, why = "the car did not report it back within 10s (Charge limit, AC)"}})
       await runner.frames(2)
   - expect_node: { path: EvLive/EvSettings/Rows/List/charge_limit_ac/Lines/Line/Stepper/Value, text: 90 % }
-  - expect_node: { path: EvLive/EvSettings/Rows/List/charge_failed/Lines/Line/Text/Detail, text: "The car did not report it back within 10s (Charge limit, AC). Shown as the car has it." }
+  - expect_node: {
+      path: EvLive/EvSettings/Rows/List/charge_failed/Lines/Line/Text/Detail,
+      text: "The car did not report it back within 10s (Charge limit, AC). Shown as the car has it.",
+    }
   - tap: { node: EvLive/EvSettings/Rows/List/charge_limit_dc/Lines/Line/Stepper/Minus }
   - expect_action: { SetEvCharge: { set: { chargeLimitDcPct: 90 } } }
   # The current: the choice goes as its %, the toggle showing the car's until it reports.
@@ -58,7 +71,10 @@ steps:
   - set: { core: { telemetry: { acChargingCurrentPct: 60 } } }
   - wait: { frames: 2 }
   - expect_node: { path: EvLive/EvSettings/Rows/List/ac_current/Lines/Line/Choice/min, button_pressed: true }
-  - expect_node: { path: EvLive/EvSettings/Rows/List/ac_current/Lines/Line/Text/Detail, text: "Lower it if a charger stops." }
+  - expect_node: {
+      path: EvLive/EvSettings/Rows/List/ac_current/Lines/Line/Text/Detail,
+      text: "Lower it if a charger stops.",
+    }
   # Stock greys the current until the on-board charger is ready.
   - set: { core: { telemetry: { chargerReady: false } } }
   - wait: { frames: 2 }

@@ -34,7 +34,7 @@ screens:
     expect: { activity: "soundsettings/.*SoundSetting" }
   user-profile-settings:
     expect: { activity: "userprofile/.*UserProfileMainActivity", ui: [list_userprofile_main] }
-  user-profile-change-user:   # SystemUI: the consent screen's profile picker, switching to the next profile
+  user-profile-change-user: # SystemUI: the consent screen's profile picker, switching to the next profile
     expect: { activity: "^com.android.systemui$" }
   voice-settings:
     expect: { activity: "com.android.settings/.*VoiceMainSettings", ui: [tab_main] }
@@ -61,8 +61,16 @@ transitions:
   - { from: home-apps, to: setup, do: [{ tap_id: app_box_12 }, { wait: 8 }] }
   - { from: setup, to: vehicle-settings, do: [{ tap_id: grid_item_text_1 }, { wait: 8 }] }
   - { from: vehicle-settings, to: vehicle-settings-cluster, do: [{ tap_id: vs_settings_clu_button }, { wait: 4 }] }
-  - { from: vehicle-settings, to: vehicle-driver-assistance-warning, do: [{ tap_id: warning_volume_view }, { wait: 6 }] }
-  - { from: vehicle-settings, to: vehicle-driver-assistance-parking, do: [{ tap_id: parking_safety_view }, { wait: 6 }] }
+  - {
+      from: vehicle-settings,
+      to: vehicle-driver-assistance-warning,
+      do: [{ tap_id: warning_volume_view }, { wait: 6 }],
+    }
+  - {
+      from: vehicle-settings,
+      to: vehicle-driver-assistance-parking,
+      do: [{ tap_id: parking_safety_view }, { wait: 6 }],
+    }
   - { from: setup, to: sound-settings, do: [{ tap_id: grid_item_text_4 }, { wait: 12 }] }
   - { from: sound-settings, to: sound-settings-position, do: [{ tap: [187, 342] }, { wait: 4 }] }
   - { from: sound-settings, to: sound-settings-tone, do: [{ tap: [187, 449] }, { wait: 4 }] }

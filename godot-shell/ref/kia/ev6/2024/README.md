@@ -54,6 +54,7 @@ built from.
   go-unbrick can also take the encrypted package directly with `--secrets /path/to/secrets`.
 
 **Folders:**
+
 - `firmware-V015/`: 25,508 images from the apps below, as `<app>.apk/res/<drawable…>/<name>`;
   the stock fonts `Mobis-Regular.ttf` and `Mobis-Bold.ttf`; the welcome animation
   `welcome_kia_jong_e_1920.mp4` (the other Kia MP4s are 5-byte stubs); each app's
@@ -70,6 +71,7 @@ built from.
   `pack/reference/`.
 
 **The apps that make up the stock look:**
+
 - `Launcher_WP3`: home and launcher.
 - `RightScreenHome`: the right-hand split-screen widgets.
 - `HKMC_TAppEV3`: the EV screens.
@@ -81,6 +83,7 @@ built from.
 **The "Electric vehicle" screen** is pre-rendered images, not 3D. Its layout is `layout_main.xml`
 (title bar, then `layout_evmain_view.xml` and its includes); the `drivemode_wide_*` layouts are the
 drive-mode settings screen.
+
 - `HKMC_TAppEV3/res/drawable-nodpi/ev_etc_main_case{1..4}_NN.webp`: 1920 × 540 frames of the
   range road for each range state;
 - `ev_ic_battery_bg_hatch_nor.webp` and `ev_ic_battery_cover_hatch.webp`: the car, under and

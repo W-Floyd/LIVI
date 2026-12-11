@@ -85,9 +85,24 @@ steps:
   - tap: { node: AppKeyboard/Extras/F1 }
   - expect_client:
       app_id: org.livi.test.term
-      lines: ["key 29 pressed", "key 56 pressed", "key 30 pressed", "key 30 released", "key 56 released", "key 29 released",
-        "key 29 pressed", "key 48 pressed", "key 48 released", "key 29 released",
-        "key 1 pressed", "key 1 released", "key 103 pressed", "key 103 released", "key 59 pressed", "key 59 released"]
+      lines: [
+        "key 29 pressed",
+        "key 56 pressed",
+        "key 30 pressed",
+        "key 30 released",
+        "key 56 released",
+        "key 29 released",
+        "key 29 pressed",
+        "key 48 pressed",
+        "key 48 released",
+        "key 29 released",
+        "key 1 pressed",
+        "key 1 released",
+        "key 103 pressed",
+        "key 103 released",
+        "key 59 pressed",
+        "key 59 released",
+      ]
   # The toggle hides the row.
   - tap: { node: AppKeyboard/ExtrasToggle }
   - wait: { frames: 2 }

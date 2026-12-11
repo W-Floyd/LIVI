@@ -7,6 +7,7 @@ All micom frames below are HEVService: tx `88 0c 01 0c` func 0x0Cxx, rx `0c 88 0
 `[id][value]`; 0x8C01 = bulk answer to 0x0C01. "Pulse" = value, then the idle value 120 ms later (stock).
 
 Sources:
+
 - **S**: stock HEVService/HEVManager/TAppEV3 decompile (V015), `ref/notes/micom-survey.md` (local, gitignored).
 - **G**: go-micomd `docs/spec/kia-ev6-gen5w.md`, `variants/kia-ev6-gen5w.yaml`.
 - **C**: go-micomd frame captures 2026-11 (charging, driving, parked preconditioning); go-micomd sends almost no
@@ -16,20 +17,20 @@ Sources:
 
 ## State today
 
-| Setting (page id) | Read | Write |
-|---|---|---|
-| Charge limit AC/DC (`charge_limit_ac/dc`) | ✓ `chargeLimitAc/DcPct` (micom-livi, items 0x21/0x22, 0x8C01) | ✓ `setEvCharge` → micom-livi `ev-charge-limits` (0x0C18), **only with `-ev-charge-writes`**, parked |
-| AC charging current (`ac_current`) | ✓ `acChargingCurrentPct` (micom-livi, item 0x51), on change only | ✓ as above, `ev-charging-current` (0x0C5B); charger ready only |
-| Departure 1/2 (`departure_1/2`) | ✓ `departure1/2` (micom-livi, 0x8C55 + 0x8C53 [0]) | ✓ `setEvSchedule` → micom-livi `ev-departures` (0x0C06), **only with `-ev-schedule-writes`**, parked |
-| Off-peak window, off-peak mode (`off_peak`, `off_peak_mode`) | ✓ `offPeak`, `scheduledChargingMode` (0x8C53) | ✓ as above, `ev-off-peak` (0x0C05); mode code 1 never |
-| Scheduled charging (`scheduled_charging`) | none (0x8C4A [3] not decoded) | none |
-| Climate at departure, defog | ✓ `scheduledClimate`, `scheduledClimateDefrost` (0x8C53 [7], 0x8C54 [0]) | ✓ as departures |
-| Climate temperature (`climate_temp`) | ✓ `scheduledClimateTempCode`, the raw code only | none: encoding unknown; sent back as read |
-| Battery conditioning (`battery_conditioning`) | ✓ `batteryConditioningMode`, `batteryConditioning`, `batteryConditioningError` | ✓ LIVI's `preconditionBattery` action; micom-livi holds batt-cond-mode (0x0C62) on while it lasts, **only with `-precondition`** |
-| Before a fast charger (LIVI's own) | ✓ `preconditionState/Why` | ✓ `batteryPreconditioning` config |
-| Winter mode | none | none |
-| V2L discharge limit | none | none |
-| Utility mode | none | none |
+| Setting (page id)                                            | Read                                                                           | Write                                                                                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| Charge limit AC/DC (`charge_limit_ac/dc`)                    | ✓ `chargeLimitAc/DcPct` (micom-livi, items 0x21/0x22, 0x8C01)                  | ✓ `setEvCharge` → micom-livi `ev-charge-limits` (0x0C18), **only with `-ev-charge-writes`**, parked                              |
+| AC charging current (`ac_current`)                           | ✓ `acChargingCurrentPct` (micom-livi, item 0x51), on change only               | ✓ as above, `ev-charging-current` (0x0C5B); charger ready only                                                                   |
+| Departure 1/2 (`departure_1/2`)                              | ✓ `departure1/2` (micom-livi, 0x8C55 + 0x8C53 [0])                             | ✓ `setEvSchedule` → micom-livi `ev-departures` (0x0C06), **only with `-ev-schedule-writes`**, parked                             |
+| Off-peak window, off-peak mode (`off_peak`, `off_peak_mode`) | ✓ `offPeak`, `scheduledChargingMode` (0x8C53)                                  | ✓ as above, `ev-off-peak` (0x0C05); mode code 1 never                                                                            |
+| Scheduled charging (`scheduled_charging`)                    | none (0x8C4A [3] not decoded)                                                  | none                                                                                                                             |
+| Climate at departure, defog                                  | ✓ `scheduledClimate`, `scheduledClimateDefrost` (0x8C53 [7], 0x8C54 [0])       | ✓ as departures                                                                                                                  |
+| Climate temperature (`climate_temp`)                         | ✓ `scheduledClimateTempCode`, the raw code only                                | none: encoding unknown; sent back as read                                                                                        |
+| Battery conditioning (`battery_conditioning`)                | ✓ `batteryConditioningMode`, `batteryConditioning`, `batteryConditioningError` | ✓ LIVI's `preconditionBattery` action; micom-livi holds batt-cond-mode (0x0C62) on while it lasts, **only with `-precondition`** |
+| Before a fast charger (LIVI's own)                           | ✓ `preconditionState/Why`                                                      | ✓ `batteryPreconditioning` config                                                                                                |
+| Winter mode                                                  | none                                                                           | none                                                                                                                             |
+| V2L discharge limit                                          | none                                                                           | none                                                                                                                             |
+| Utility mode                                                 | none                                                                           | none                                                                                                                             |
 
 A new read is: a TelemetrySnapshot field (`livi-core-proto`, it denies unknown fields), a micom-livi map line, and
 the field name in `EvSettingsLink.SETTINGS[...].proposed` moved to `read`. A new write is a go-micomd variant tx
@@ -38,6 +39,7 @@ message, a micom-livi opt-in path, a core action, and `write = "core"` with a ca
 ## Per setting
 
 ### Charge limit, AC and DC
+
 - Write 0x0C18, 7 B: `00 00 [2] 00 [4] [5] [6]`. [0], [1], [3] always 0 (a fresh array, never written); [2] b7:6
   winter mode, 3 = unchanged (gen < 2: b1:0); [4] AC, [5] DC, [6] route target: pct / 0.5, 0xff = unchanged
   (`setTargetSOCext`). **S**
@@ -58,6 +60,7 @@ message, a micom-livi opt-in path, a core action, and `write = "core"` with a ca
   readback, not LIVI, is truth.
 
 ### AC charging current
+
 - Write 0x0C5B [1 = 100 %, 2 = 90 %, 3 = 60 %], then 0 120-180 ms later. **S, E**. One value for portable and
   station: on this path `setOBCCurrent` sends only the ICCB value; the EV6 app shows one choice. **S, E**
 - Path: HEVService flag 82 = 1, set at `onMicomReady` for CAN DB generation >= 1 (0x8C5F may change it); else
@@ -69,6 +72,7 @@ message, a micom-livi opt-in path, a core action, and `write = "core"` with a ca
 - Risk: changing it mid-charge may stop the charge.
 
 ### Charge edits (limits, AC current)
+
 - Path: the page's `setEvCharge` action (one setting) → core `evCharge.request` → GET /navigation
   `evChargeRequest` → micom-livi sends that setting alone as stock does (`{"msg":"ev-charge-limits","ac_limit":80}`
   → `00 00 c0 00 a0 ff ff`; `ev-charging-current` `reduced`, then `default` 120 ms later), nothing when the car
@@ -81,6 +85,7 @@ message, a micom-livi opt-in path, a core action, and `write = "core"` with a ca
   change); if the car already held it, the edit fails "did not report it back" though nothing changed.
 
 ### Schedule edits (departures, off-peak, climate)
+
 - Path: the page's `setEvSchedule` action (only the changed fields) → core `evSchedule.request` → GET
   /navigation `evScheduleRequest` → micom-livi rebuilds `ev-departures` / `ev-off-peak` from the car's readback
   with only those fields changed (the variant's `reflects:`), sends via micomd's `-input`, and reports
@@ -99,6 +104,7 @@ message, a micom-livi opt-in path, a core action, and `write = "core"` with a ca
   0x0C06 sends set 1's code back as read, and set 2's temperature and unit copied from it (stock does the same).
 
 ### Departures (1, 2) and climate at departure
+
 - Write 0x0C06, 7 B: layout from stock under QEMU (go-micomd `ev-departures`); MSB-first; set 2's climate has
   no readback.
 - Read 0x8C55: [3] set 1 hour b4:0 / minute b7:5, [4] set 2, [5] set 1 Mon-Thu (2 bits each), [6] set 1
@@ -114,6 +120,7 @@ message, a micom-livi opt-in path, a core action, and `write = "core"` with a ca
   plugged in (**A**); two writers (LIVI, Kia Connect).
 
 ### Scheduled charging, off-peak hours
+
 - Write 0x0C05, 5 B: 4 × (hour, minute; gen ≥ 2 hour << 3 | minute): off-peak start/end, weekday and weekend;
   [4] charge-control mode (gen ≥ 2 << 6). **S**
 - Read 0x8C53 [1] start, [2] end (hour b4:0, minute b7:5), [5] b1:0 scheduled-charge mode; 0x8C4A [3] b7:6
@@ -127,6 +134,7 @@ message, a micom-livi opt-in path, a core action, and `write = "core"` with a ca
 - Risks: as departures (clock, Kia Connect); the 0x8C53 default seen may be the car's, not an empty schedule.
 
 ### Battery conditioning mode
+
 - Write 0x0C62 [mode: 0 default, 1 off, 2 on], pulse to 0. go-micomd `batt-cond-mode`; micom-livi
   `-precondition` sends on while LIVI's request lasts. **S, G**
 - Read item 0x63, 0x8C01 [141] (`batteryConditioningMode`); running from body 0x53 (`batteryConditioning`,
@@ -138,6 +146,7 @@ message, a micom-livi opt-in path, a core action, and `write = "core"` with a ca
 - Risks: on-mode drains range (**M**); LIVI ending its request sends off, which may turn off a mode the car held.
 
 ### Winter mode
+
 - Write 0x0C18 [2] (gen ≥ 2 << 6), the three limits 0xff. **S**. Read item 0x44 XEV_WINTERMODESTA, 0x8C1A [6]
   b2:1, 0x8C01 [94]. **S**
 - The app shows it only where Battery Conditioning Mode is not offered; under **E** the EV6 shows battery
@@ -145,10 +154,12 @@ message, a micom-livi opt-in path, a core action, and `write = "core"` with a ca
 - Unknown: values (the app accepts 0-2 back); whether this EV6 has it.
 
 ### V2L discharge limit
+
 - Write 0x0C5A [soc], pulse to 0xff. Read item 0x50 CHRG_V2XDISCHRGLIMSOCVAL_SYNC. **S**. Mode 0x0C57 / item 0x4e.
 - Unknown: encoding (raw % or / 0.5), range (20-80 % assumed), whether it needs V2L connected.
 
 ### Utility mode
+
 - Write 0x0C5D [mode], pulse to 0. Read items 0x58 VCU_UTILMODUSMSTA (seen 0/1 in **C**), 0x59 warning. **S**
 - Needs READY and P; off only with the start button; cluster shows UTIL, EPB applies. **M**
 - Unknown: the "on" value; the refusal signal (item 0x59?).
@@ -161,6 +172,7 @@ each step; each write message added to the variant first, behind `-allow-inferre
 opt-in; one write per step, read back before the next. Writes are run by the user.
 
 Reads (no writes):
+
 - [ ] micomd `-hev-status-request` (0x0C01 bulk) with IGN on; decode [50], [51] against the limits stock showed;
       [94], [141], [182].
 - [ ] Send the startup reads 0x0C4A, 4C, 4D, 4F, 50, 51, 52, 53, 54, 55, 5F; record each answer.
@@ -173,13 +185,13 @@ Reads (no writes):
 - [ ] Does the car emit item 0x21/0x22 on change only, or also periodically?
 
 Writes (one at a time; read back via the items above and the cluster):
+
 - [ ] 0x0C62 on/off pulse, parked READY and IGN-only: item 0x63 follows? persists across ignition?
 - [ ] Charge edits, first write (user's OK first). Before: micom-livi without `-ev-charge-writes`; the Charging
       page shows AC/DC limits read-only (from 0x8C01). Then micom-livi `-ev-charge-writes`, parked, IGN on,
-      unplugged or not charging:
-      1. AC limit to 80 %. Expect one `ev-charge-limits` line in micom-livi's log and micomd's record
-         `0x0C18 00 00 c0 00 a0 ff ff`; only item 0x21 changes (→ a0); DC (0x22) and winter mode (0x44) untouched;
-         the page "confirmed" (no failure row).
+      unplugged or not charging: 1. AC limit to 80 %. Expect one `ev-charge-limits` line in micom-livi's log and micomd's record
+      `0x0C18 00 00 c0 00 a0 ff ff`; only item 0x21 changes (→ a0); DC (0x22) and winter mode (0x44) untouched;
+      the page "confirmed" (no failure row).
       2. AC back to 100 %: `00 00 c0 00 c8 ff ff`, item 0x21 → c8.
       3. Current 90 %: `0x0C5B 02` then `00`, item 0x51 → 2; then 100 %: `01`, `00`, item 0x51 → 1 (or 0).
       4. IGN off/on: values kept? Stock HU / Kia Connect show the same?
@@ -193,9 +205,8 @@ Writes (one at a time; read back via the items above and the cluster):
       `-ev-schedule-writes`; the Schedule page shows the car's values read-only. Check
       `micomd -query /run/micomd.ctl snapshot` holds 0x8C53 and 0x8C54 (without them every edit fails "nothing
       received yet"; set something from the stock HU or Kia Connect, or add a startup read, first). Note the
-      three payloads. Then micomd `-allow-dangerous-msg ev-departures,ev-off-peak` and micom-livi `-ev-schedule-writes`, parked, IGN on:
-      1. Departure 1: toggle Fri only. Expect one `ev-departures` line in micom-livi's log, 0x8C55 [6] b3:2
-         → 1, every other byte of 0x8C53/54/55 unchanged, the page "confirmed" (no failure row).
+      three payloads. Then micomd `-allow-dangerous-msg ev-departures,ev-off-peak` and micom-livi `-ev-schedule-writes`, parked, IGN on: 1. Departure 1: toggle Fri only. Expect one `ev-departures` line in micom-livi's log, 0x8C55 [6] b3:2
+      → 1, every other byte of 0x8C53/54/55 unchanged, the page "confirmed" (no failure row).
       2. Toggle it back; same checks.
       3. Off-peak start +1 h. Expect one `ev-off-peak` line, 0x8C53 [1] changed, [0], [5], [7] unchanged.
       4. Off-peak mode Off ↔ the car's mode, if not code 1.

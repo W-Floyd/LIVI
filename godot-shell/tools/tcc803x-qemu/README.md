@@ -7,18 +7,18 @@ on a small custom QEMU machine that models the SoC, with the micom link to an em
 
 Nothing Kia-derived is committed. The scripts read the firmware from local paths.
 
-| file | role |
-|---|---|
-| `qemu-tcc803x.patch` | diff against QEMU `v10.0.3`: `hw/arm/tcc803x.c`, SiP-SMC hook, SDHCI tweaks |
-| `Dockerfile`, `build.sh` | build `qemu-system-arm` into the docker volume `tcc803x-qemu-build` |
-| `build-native.sh` | build the same QEMU natively (no docker); prints the binary, use it as `QEMU=` |
-| `tcc803x-qemu.dts` | DT for the stock kernel (own file, from the mainline `tcc803x.dtsi` + stock driver strings) |
-| `extract-boot.sh` | split `boot.img` into `kernel` + `ramdisk.gz` |
-| `make-emmc.sh` | pad a GPT by-name image to 8 GiB (QEMU eMMC must be a power of two) |
-| `run.sh` | run the machine; serial console on stdout (docker, or native with `QEMU=`) |
-| `bench.py` | cold-boot timing: wall to `sys.boot_completed`, guest/wall clock, `input tap` latency |
-| `stock-ui.yaml` | the stock UI as a graph of screens and transitions, for `drive.py --flow` |
-| `gles/` | a GLES 2/3 driver for the guest (SwiftShader, fetched and built by `gles/build.sh`), see "OpenGL ES 2" |
+| file                     | role                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `qemu-tcc803x.patch`     | diff against QEMU `v10.0.3`: `hw/arm/tcc803x.c`, SiP-SMC hook, SDHCI tweaks                            |
+| `Dockerfile`, `build.sh` | build `qemu-system-arm` into the docker volume `tcc803x-qemu-build`                                    |
+| `build-native.sh`        | build the same QEMU natively (no docker); prints the binary, use it as `QEMU=`                         |
+| `tcc803x-qemu.dts`       | DT for the stock kernel (own file, from the mainline `tcc803x.dtsi` + stock driver strings)            |
+| `extract-boot.sh`        | split `boot.img` into `kernel` + `ramdisk.gz`                                                          |
+| `make-emmc.sh`           | pad a GPT by-name image to 8 GiB (QEMU eMMC must be a power of two)                                    |
+| `run.sh`                 | run the machine; serial console on stdout (docker, or native with `QEMU=`)                             |
+| `bench.py`               | cold-boot timing: wall to `sys.boot_completed`, guest/wall clock, `input tap` latency                  |
+| `stock-ui.yaml`          | the stock UI as a graph of screens and transitions, for `drive.py --flow`                              |
+| `gles/`                  | a GLES 2/3 driver for the guest (SwiftShader, fetched and built by `gles/build.sh`), see "OpenGL ES 2" |
 
 ## Run
 
@@ -75,19 +75,19 @@ and the stock apps show the car's data, the EV settings round-trip (see "Micom l
 
 Stubs and what each was needed for:
 
-| address / call | what the kernel wanted |
-|---|---|
-| `0x16600000` PL011 (SPI 88) | `DEBUG_LL`/earlycon, then the `ttyTCC0` console |
-| `0x17301000`/`0x17302000` GIC | needs `num-irq` <= 256 (`NR_IRQS`), else `irq_domain_associate` WARN and a QEMU assert |
-| PPI 13/14/11/10 | armv8 timer; clocksource `arch_sys_counter` (62.5 MHz in QEMU) |
-| `0x14200000` pinctrl/GPIO (DT node `telechips,tcc803x-pinctrl` + `gpa-`..`gpsd2-` banks, `reg = <off pinbase npins>`, MMIO reads 0) | `daudio_info_init` -> `get_oemtype` -> `gpiod_get_raw_value` oopsed on a GPIO with no registered chip |
-| `0x144001c0/c4` (PMU) | read at boot, 0 is accepted |
-| SiP SMC `0x8200ff03`, `0x82007000` | chip/trusted-firmware info; `0` accepted (`system version 0x0`) |
-| SiP SMC `0x8200000a/0c`, `0x82000011/13` | PERI/IOBUS clock set/enable queries from the vendor CKC driver; `0` accepted |
-| DT `clk@14000008/14000400/16051000` (`telechips,clk-fbus/-peri/-iobus`) | `sdhci-tcc` calls `clk_set_rate` on its peri clock: a `fixed-clock` returns -EINVAL and the probe fails |
-| `0x16440000` SDHCI (SPI 74) + `emmc` card | the root of `/system`, `/data`...; needs Auto CMD23 and SDCLK-gating tolerance (QEMU patch) |
-| `0x16470000..` Telechips SDHC ext regs | unimplemented, read 0 |
-| DT `lk-log-proc-match` + `reserved-memory` (`0x2f000000`) | the stock `klogd` reads `/proc/lk_log`; without a bound device the driver oopses -> panic -> reboot |
+| address / call                                                                                                                      | what the kernel wanted                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `0x16600000` PL011 (SPI 88)                                                                                                         | `DEBUG_LL`/earlycon, then the `ttyTCC0` console                                                         |
+| `0x17301000`/`0x17302000` GIC                                                                                                       | needs `num-irq` <= 256 (`NR_IRQS`), else `irq_domain_associate` WARN and a QEMU assert                  |
+| PPI 13/14/11/10                                                                                                                     | armv8 timer; clocksource `arch_sys_counter` (62.5 MHz in QEMU)                                          |
+| `0x14200000` pinctrl/GPIO (DT node `telechips,tcc803x-pinctrl` + `gpa-`..`gpsd2-` banks, `reg = <off pinbase npins>`, MMIO reads 0) | `daudio_info_init` -> `get_oemtype` -> `gpiod_get_raw_value` oopsed on a GPIO with no registered chip   |
+| `0x144001c0/c4` (PMU)                                                                                                               | read at boot, 0 is accepted                                                                             |
+| SiP SMC `0x8200ff03`, `0x82007000`                                                                                                  | chip/trusted-firmware info; `0` accepted (`system version 0x0`)                                         |
+| SiP SMC `0x8200000a/0c`, `0x82000011/13`                                                                                            | PERI/IOBUS clock set/enable queries from the vendor CKC driver; `0` accepted                            |
+| DT `clk@14000008/14000400/16051000` (`telechips,clk-fbus/-peri/-iobus`)                                                             | `sdhci-tcc` calls `clk_set_rate` on its peri clock: a `fixed-clock` returns -EINVAL and the probe fails |
+| `0x16440000` SDHCI (SPI 74) + `emmc` card                                                                                           | the root of `/system`, `/data`...; needs Auto CMD23 and SDCLK-gating tolerance (QEMU patch)             |
+| `0x16470000..` Telechips SDHC ext regs                                                                                              | unimplemented, read 0                                                                                   |
+| DT `lk-log-proc-match` + `reserved-memory` (`0x2f000000`)                                                                           | the stock `klogd` reads `/proc/lk_log`; without a bound device the driver oopses -> panic -> reboot     |
 
 ## Crash loop: SurfaceFlinger, and the display
 
@@ -176,13 +176,13 @@ and shows the fake's reflected readbacks.
 Measured on an Apple M-series Mac (TCG, 32-bit guests cannot use HVF), host otherwise idle, `bench.py` with the root-console
 ramdisk, `-m 1024`. Wall seconds from QEMU start to `sys.boot_completed=1` (N runs), guest clock vs wall, `input tap` round trip:
 
-| config | boot | guest/wall | tap |
-|---|---|---|---|
-| native QEMU 10.0.3, `maxcpus=1` (old default) | 78-86 s (N=9); 3 more runs stalled for minutes (see below) | 1.0 (0.56 in a stalled run) | 1.1-2.2 s |
-| native, `-smp 2`, no `maxcpus` | 57 s (N=2) | 1.0 | 1.2 s |
-| native, `-smp 4`, no `maxcpus` (new default) | 55-57 s (N=9) | 1.0 | 1.1-1.2 s |
-| native `-smp 4` + `-loadvm` of a booted snapshot | 1.6 s to a working console, consent screen at once | n/a | 1.2 s |
-| docker, `maxcpus=1`, `-d guest_errors,unimp` (previous agent) | ~200 s | ~0.33 | 30-120 s |
+| config                                                        | boot                                                       | guest/wall                  | tap       |
+| ------------------------------------------------------------- | ---------------------------------------------------------- | --------------------------- | --------- |
+| native QEMU 10.0.3, `maxcpus=1` (old default)                 | 78-86 s (N=9); 3 more runs stalled for minutes (see below) | 1.0 (0.56 in a stalled run) | 1.1-2.2 s |
+| native, `-smp 2`, no `maxcpus`                                | 57 s (N=2)                                                 | 1.0                         | 1.2 s     |
+| native, `-smp 4`, no `maxcpus` (new default)                  | 55-57 s (N=9)                                              | 1.0                         | 1.1-1.2 s |
+| native `-smp 4` + `-loadvm` of a booted snapshot              | 1.6 s to a working console, consent screen at once         | n/a                         | 1.2 s     |
+| docker, `maxcpus=1`, `-d guest_errors,unimp` (previous agent) | ~200 s                                                     | ~0.33                       | 30-120 s  |
 
 What matters:
 
@@ -317,4 +317,3 @@ into a pbuffer, 3.2 fps on screen (swap and SurfaceFlinger's composition include
 Navigation with it (no map data): its GL thread now creates both contexts and the 1920x720 window surface; it then waits
 15 s for `/storage/navi/navi/HKMC_Navi.apk`, reports the missing map to micomd and finishes the activity (home again).
 The map data is the remaining blocker.
-

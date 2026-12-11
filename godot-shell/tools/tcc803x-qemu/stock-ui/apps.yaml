@@ -16,7 +16,17 @@ states:
   parked:
     still: 30s
     scenario:
-      - { msg: "Boot record (full)", set: { ACC: true, IGN1: true, IGN3: true, "CAN DB generation": 2, "Driving regulation": false, "Parking brake": true } }
+      - {
+          msg: "Boot record (full)",
+          set: {
+            ACC: true,
+            IGN1: true,
+            IGN3: true,
+            "CAN DB generation": 2,
+            "Driving regulation": false,
+            "Parking brake": true,
+          },
+        }
       - { msg: "VCU ready", set: { "VCU ready": true } }
       - { frame: "ff018a018103000200f5" }
       - { frame: "ff018a01819a0002006c" }

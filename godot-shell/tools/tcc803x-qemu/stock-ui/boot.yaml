@@ -16,7 +16,17 @@ states:
   parked:
     still: 30s
     scenario:
-      - { msg: "Boot record (full)", set: { ACC: true, IGN1: true, IGN3: true, "CAN DB generation": 2, "Driving regulation": false, "Parking brake": true } }
+      - {
+          msg: "Boot record (full)",
+          set: {
+            ACC: true,
+            IGN1: true,
+            IGN3: true,
+            "CAN DB generation": 2,
+            "Driving regulation": false,
+            "Parking brake": true,
+          },
+        }
       - { msg: "VCU ready", set: { "VCU ready": true } }
       - { frame: "ff018a018103000200f5" }
       - { frame: "ff018a01819a0002006c" }
@@ -65,10 +75,22 @@ transitions:
     do: [{ shell: "mount -o bind /dev/null /dev/display_image_enhancement" }, { until: "^Welcome$", timeout: 400 }]
   - from: power-on
     to: consent
-    do: [{ shell: "mount -o bind /dev/null /dev/display_image_enhancement" }, { until: "^ConsentScreen$", timeout: 600 }, { wait: 5 }]
+    do: [
+      { shell: "mount -o bind /dev/null /dev/display_image_enhancement" },
+      { until: "^ConsentScreen$", timeout: 600 },
+      { wait: 5 },
+    ]
   - { from: consent, to: consent-language, do: [{ tap: [1544, 661] }, { wait: 5 }] }
-  - { from: consent, to: first-run-setup, do: [{ tap: [824, 661] }, { until: "UserProfileFRSActivity", timeout: 120 }, { wait: 5 }] }
-  - { from: consent, to: first-run-setup-regulated, do: [{ tap: [824, 661] }, { until: "UserProfileFRSActivity", timeout: 120 }, { wait: 5 }] }
+  - {
+      from: consent,
+      to: first-run-setup,
+      do: [{ tap: [824, 661] }, { until: "UserProfileFRSActivity", timeout: 120 }, { wait: 5 }],
+    }
+  - {
+      from: consent,
+      to: first-run-setup-regulated,
+      do: [{ tap: [824, 661] }, { until: "UserProfileFRSActivity", timeout: 120 }, { wait: 5 }],
+    }
   - { from: first-run-setup, to: frs-language, do: [{ tap_id: button_start }, { wait: 5 }] }
   - { from: frs-language, to: frs-user-name, do: [{ tap_id: button_next }, { wait: 5 }] }
   - { from: frs-user-name, to: frs-rename-keyboard, do: [{ tap_id: btn_rename }, { wait: 5 }] }

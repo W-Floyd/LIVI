@@ -62,7 +62,12 @@ steps:
   - expect_node: { path: Screen/mainview_text_nearyby_station_location, text: Hub }
   - compare_reference: { name: pack-synth-page-day, reference: reference/ev_main_day.png, min: 1.0 }
   # A live region may differ: the edited reference matches once it is masked.
-  - compare_reference: { name: pack-synth-page-masked, reference: reference/ev_main_day_edited.png, min: 1.0, mask: [[1600, 80, 300, 200]] }
+  - compare_reference: {
+      name: pack-synth-page-masked,
+      reference: reference/ev_main_day_edited.png,
+      min: 1.0,
+      mask: [[1600, 80, 300, 200]],
+    }
   - theme: { appearance: night }
   - compare_reference: { name: pack-synth-page-night, reference: reference/ev_main_night.png, min: 1.0 }
   # `ev` is the pack's image page where the pack has one, and the live page where look or

@@ -10,19 +10,19 @@ Every start logs one `[startup] <mark> <ms> ms` line per mark on stdout (the jou
 home is drawn with the core's state, all of them in one line in `~/.local/state/livi-shell/shell.log`
 with when the process started after boot. `project/startup.gd`, called from `core.gd` and `boot.gd`.
 
-| mark | when |
-|---|---|
-| `engine` | the first autoload's `_init` (Core): engine, display, EGL, extension and project settings up |
-| `autoloads` | the last autoload's `_init` (Drive): the autoloads compiled |
-| `main` | `boot.gd` `_ready`: the main scene and the scripts it names compiled |
-| `compositor` | the shell's Wayland socket listening |
-| `look` | the driver's saved look applied |
-| `shell` | home's nodes built and in the tree |
-| `first_frame` | the first frame drawn |
-| `core` | the core's first welcome (its whole state) |
-| `home` | the first frame drawn after it: home with real data |
-| `touch` | the first touch or click (as late as the driver's first tap) |
-| `restored` | the first frame of the page open when the shell last stopped, if not home |
+| mark          | when                                                                                         |
+| ------------- | -------------------------------------------------------------------------------------------- |
+| `engine`      | the first autoload's `_init` (Core): engine, display, EGL, extension and project settings up |
+| `autoloads`   | the last autoload's `_init` (Drive): the autoloads compiled                                  |
+| `main`        | `boot.gd` `_ready`: the main scene and the scripts it names compiled                         |
+| `compositor`  | the shell's Wayland socket listening                                                         |
+| `look`        | the driver's saved look applied                                                              |
+| `shell`       | home's nodes built and in the tree                                                           |
+| `first_frame` | the first frame drawn                                                                        |
+| `core`        | the core's first welcome (its whole state)                                                   |
+| `home`        | the first frame drawn after it: home with real data                                          |
+| `touch`       | the first touch or click (as late as the driver's first tap)                                 |
+| `restored`    | the first frame of the page open when the shell last stopped, if not home                    |
 
 With `LIVI_SHELL_TIMING=1` (in `/etc/livi-shell.conf`) shell.log also gets `[warm] built N ms,
 frames at ...`: the EV page's compile, build and first draws, 2 s after start, on the main thread.
@@ -34,14 +34,14 @@ A tap in that window waits for it.
 started by `boot.gd` as on the unit, against a stand-in core that sends the `parked.json` state.
 Median of 5 starts, page cache warm. ms since the process started:
 
-| mark | before (4f51600f, with the marks) | after | after, `DRI_PRIME=0` (as packaged) |
-|---|---|---|---|
-| engine | 340 | 360 | 210 |
-| main | 800 | 598 | 450 |
-| shell | 825 | 620 | 471 |
-| first_frame | 854 | 662 | 502 |
-| home | 854 | 663 | 515 |
-| `[warm] built` (at 2 s) | 37 | 220 | 220 |
+| mark                    | before (4f51600f, with the marks) | after | after, `DRI_PRIME=0` (as packaged) |
+| ----------------------- | --------------------------------- | ----- | ---------------------------------- |
+| engine                  | 340                               | 360   | 210                                |
+| main                    | 800                               | 598   | 450                                |
+| shell                   | 825                               | 620   | 471                                |
+| first_frame             | 854                               | 662   | 502                                |
+| home                    | 854                               | 663   | 515                                |
+| `[warm] built` (at 2 s) | 37                                | 220   | 220                                |
 
 Where the time went before (`--verbose`, which logs each resource load):
 
@@ -82,20 +82,20 @@ directory as packaged today. Same VM and method as above (216a5943's tree), medi
 "cold" drops the guest's page cache before each start; the qcow2 is still in macOS's cache, so
 those reads run at memory speed (~2 GB/s): cold here shows what is read, not what eMMC costs.
 
-| variant | page cache | engine | main | shell | first_frame | home | RSS at home |
-|---|---|---|---|---|---|---|---|
-| editor, project dir (as packaged) | warm | 210 | 455 | 483 | 516 | 516 | 422 MB |
-| editor, pack, text scripts | warm | 210 | 439 | 467 | 504 | 504 | 422 MB |
-| editor, pack, compressed tokens | warm | 200 | 350 | 379 | 413 | 413 | 420 MB |
-| template, pack, text scripts | warm | 190 | 313 | 339 | 369 | 369 | 390 MB |
-| template, pack, tokens | warm | 185 | 293 | 317 | 343 | 343 | 390 MB |
-| template, pack, compressed tokens | warm | 185 | 299 | 322 | 349 | 349 | 389 MB |
-| editor, project dir (as packaged) | cold | 270 | 515 | 549 | 581 | 581 | 418 MB |
-| editor, pack, text scripts | cold | 260 | 492 | 524 | 555 | 555 | 418 MB |
-| editor, pack, compressed tokens | cold | 270 | 434 | 468 | 504 | 504 | 416 MB |
-| template, pack, text scripts | cold | 240 | 361 | 389 | 418 | 418 | 386 MB |
-| template, pack, tokens | cold | 230 | 346 | 375 | 407 | 407 | 385 MB |
-| template, pack, compressed tokens | cold | 230 | 344 | 370 | 400 | 400 | 384 MB |
+| variant                           | page cache | engine | main | shell | first_frame | home | RSS at home |
+| --------------------------------- | ---------- | ------ | ---- | ----- | ----------- | ---- | ----------- |
+| editor, project dir (as packaged) | warm       | 210    | 455  | 483   | 516         | 516  | 422 MB      |
+| editor, pack, text scripts        | warm       | 210    | 439  | 467   | 504         | 504  | 422 MB      |
+| editor, pack, compressed tokens   | warm       | 200    | 350  | 379   | 413         | 413  | 420 MB      |
+| template, pack, text scripts      | warm       | 190    | 313  | 339   | 369         | 369  | 390 MB      |
+| template, pack, tokens            | warm       | 185    | 293  | 317   | 343         | 343  | 390 MB      |
+| template, pack, compressed tokens | warm       | 185    | 299  | 322   | 349         | 349  | 389 MB      |
+| editor, project dir (as packaged) | cold       | 270    | 515  | 549   | 581         | 581  | 418 MB      |
+| editor, pack, text scripts        | cold       | 260    | 492  | 524   | 555         | 555  | 418 MB      |
+| editor, pack, compressed tokens   | cold       | 270    | 434  | 468   | 504         | 504  | 416 MB      |
+| template, pack, text scripts      | cold       | 240    | 361  | 389   | 418         | 418  | 386 MB      |
+| template, pack, tokens            | cold       | 230    | 346  | 375   | 407         | 407  | 385 MB      |
+| template, pack, compressed tokens | cold       | 230    | 344  | 370   | 400         | 400  | 384 MB      |
 
 - The template takes ~30 % off home (516 → 369 ms warm), nearly all of it in `main`: the
   editor build's GDScript compiler also extracts docs and runs the warning checks, and it
@@ -166,10 +166,10 @@ weston with `livi-shell.sh`'s arguments, `--audio-driver Dummy`, `DRI_PRIME=0`, 
 Warm restarts (`systemctl restart livi-shell`), the editor build on `~/shellproj`, the launcher
 as packaged before `DRI_PRIME=0`. ms since the process started:
 
-| restored page | engine | main | compositor | shell | core | first_frame |
-|---|---|---|---|---|---|---|
-| home | 3790 | 8021 | 8076 | 8703 | 9260 | 9588 |
-| ev_live (6 starts) | 3660-4430 | 7854-8639 | 7908-8693 | 8394-9650 | 12963-14946 | 16681-18963 |
+| restored page      | engine    | main      | compositor | shell     | core        | first_frame |
+| ------------------ | --------- | --------- | ---------- | --------- | ----------- | ----------- |
+| home               | 3790      | 8021      | 8076       | 8703      | 9260        | 9588        |
+| ev_live (6 starts) | 3660-4430 | 7854-8639 | 7908-8693  | 8394-9650 | 12963-14946 | 16681-18963 |
 
 - 0-0.3 s: cage up, Godot loaded. 0.3-1.5 s: Wayland and the session bus (the portal is
   activated meanwhile). 1.5-2.7 s: the GPU probe and the desktop GL context panfrost refuses
@@ -198,23 +198,23 @@ What changed for it:
 
 VM, median of 5 warm starts (ms since the process started; editor rows on the project directory):
 
-| variant | restored | main | shell | first_frame | restored page drawn |
-|---|---|---|---|---|---|
-| editor, before | home | 430 | 455 | 487 | |
-| editor, before | ev_live | 435 | 465 | 906 | 906 |
-| editor, after | home | 410 | 439 | 474 | |
-| editor, after | ev_live | 403 | 432 | 467 | 932 |
-| template + pack, after | home | 279 | 304 | 338 | |
-| template + pack, after | ev_live | 285 | 311 | 347 | 687 |
+| variant                | restored | main | shell | first_frame | restored page drawn |
+| ---------------------- | -------- | ---- | ----- | ----------- | ------------------- |
+| editor, before         | home     | 430  | 455   | 487         |                     |
+| editor, before         | ev_live  | 435  | 465   | 906         | 906                 |
+| editor, after          | home     | 410  | 439   | 474         |                     |
+| editor, after          | ev_live  | 403  | 432   | 467         | 932                 |
+| template + pack, after | home     | 279  | 304   | 338         |                     |
+| template + pack, after | ev_live  | 285  | 311   | 347         | 687                 |
 
 ## Remaining options, ranked
 
-| option | expected gain | cost |
-|---|---|---|
-| Release template + pack in the package | as `unit-deploy.sh release` (above), for an installed unit | the APKBUILD installs a copy of `godot-template-release` (armv7 `godot-templates`) as `/usr/lib/livi-shell/livi-shell` with the pack, the extension and `fonts/` |
-| The EV page's first draws: 4 s, then 3 s, on the unit (`[warm] frames at`), with both shader caches present | up to 7 s of main thread after home, a tap waiting behind it | find what they compile or upload first (`--verbose`, `--gpu-profile`) |
-| Boot splash handoff: `application/boot_splash` as home's background colour, no logo, so cage's black and Godot's splash read as the shell coming up | perceived only | low |
-| Earlier in boot: `systemd-analyze critical-chain livi-shell.service` decides whether `systemd-user-sessions` or `seatd` ordering is worth moving | unknown until measured | low |
+| option                                                                                                                                              | expected gain                                                | cost                                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Release template + pack in the package                                                                                                              | as `unit-deploy.sh release` (above), for an installed unit   | the APKBUILD installs a copy of `godot-template-release` (armv7 `godot-templates`) as `/usr/lib/livi-shell/livi-shell` with the pack, the extension and `fonts/` |
+| The EV page's first draws: 4 s, then 3 s, on the unit (`[warm] frames at`), with both shader caches present                                         | up to 7 s of main thread after home, a tap waiting behind it | find what they compile or upload first (`--verbose`, `--gpu-profile`)                                                                                            |
+| Boot splash handoff: `application/boot_splash` as home's background colour, no logo, so cage's black and Godot's splash read as the shell coming up | perceived only                                               | low                                                                                                                                                              |
+| Earlier in boot: `systemd-analyze critical-chain livi-shell.service` decides whether `systemd-user-sessions` or `seatd` ordering is worth moving    | unknown until measured                                       | low                                                                                                                                                              |
 
 Shader caching is on already: Godot keeps compiled programs in
 `~/.local/share/godot/app_userdata/LIVI Shell/shader_cache`, Mesa in `~/.cache/mesa_shader_cache`.

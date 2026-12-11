@@ -17,7 +17,10 @@ screens:
   radio-station-list:
     expect: { activity: "radiona/.*RadioStationListActivity", ui: [btn_band_fm, btn_preset] }
   radio-station-list-presets:
-    expect: { activity: "radiona/.*RadioStationListActivity", ui: [btn_preset] }   # the presets tab (empty: the check cannot tell it from the list)
+    expect: {
+      activity: "radiona/.*RadioStationListActivity",
+      ui: [btn_preset],
+    } # the presets tab (empty: the check cannot tell it from the list)
   radio-enter-station:
     expect: { activity: "radiona/.*FMAMRadioSearchActivity", ui: [button0, ch_no] }
 

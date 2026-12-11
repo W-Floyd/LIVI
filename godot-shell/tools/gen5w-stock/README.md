@@ -14,15 +14,15 @@ rebuilt here from local inputs. Nothing Kia-derived is committed; every script
 generates its output under `$WORK` (keep it outside the repo or under the
 gitignored `godot-shell/ref/`).
 
-| file | role |
-|---|---|
-| `Dockerfile` | build image (Ubuntu 20.04, armhf gcc 9, e2fsprogs, gdisk) |
-| `build-kernel.sh`, `gen5w.config`, `kernel-backports.sh` | Linux 4.4.302 `zImage` from kernel.org |
-| `build-ramdisk.sh`, `ramdisk-overlay/` | stock `boot.img` ramdisk plus the emulator changes |
-| `build-emmc.sh` | GPT eMMC around the decrypted V015 `system.ext4` (`DATA_MIB`/`CACHE_MIB` resize `data`/`cache`, default 520/278) |
-| `swap-rb.py` | swap red/blue of a screenshot (see below) |
-| `emulator-macos.patch` | `emuctl image-import` on macOS (`cp -c` instead of GNU `cp` flags) |
-| `screenshots.sh` | consent/first-run click-through and screenshots |
+| file                                                     | role                                                                                                             |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `Dockerfile`                                             | build image (Ubuntu 20.04, armhf gcc 9, e2fsprogs, gdisk)                                                        |
+| `build-kernel.sh`, `gen5w.config`, `kernel-backports.sh` | Linux 4.4.302 `zImage` from kernel.org                                                                           |
+| `build-ramdisk.sh`, `ramdisk-overlay/`                   | stock `boot.img` ramdisk plus the emulator changes                                                               |
+| `build-emmc.sh`                                          | GPT eMMC around the decrypted V015 `system.ext4` (`DATA_MIB`/`CACHE_MIB` resize `data`/`cache`, default 520/278) |
+| `swap-rb.py`                                             | swap red/blue of a screenshot (see below)                                                                        |
+| `emulator-macos.patch`                                   | `emuctl image-import` on macOS (`cp -c` instead of GNU `cp` flags)                                               |
+| `screenshots.sh`                                         | consent/first-run click-through and screenshots                                                                  |
 
 ## Reproduce
 
@@ -86,11 +86,11 @@ The guest asks the fbdev for RGBA byte order and bochs ignores it, so `emuctl sc
 on an Apple-silicon Mac (raw `disk.raw` with `snapshot=on`, serial console over a unix socket, boot polled with
 `getprop sys.boot_completed`), host idle, wall seconds from QEMU start to `sys.boot_completed=1`, N=2 each:
 
-| QEMU | boot | `input tap` |
-|---|---|---|
-| Docker (`emuctl`, earlier measurement) | ~45 s | n/a |
-| native Homebrew 11.1.3 | 42.8, 43.0 s | 1.2 s |
-| native 10.0.3 (the `tools/tcc803x-qemu` build) | 37.4, 38.8 s | 1.2 s |
+| QEMU                                           | boot         | `input tap` |
+| ---------------------------------------------- | ------------ | ----------- |
+| Docker (`emuctl`, earlier measurement)         | ~45 s        | n/a         |
+| native Homebrew 11.1.3                         | 42.8, 43.0 s | 1.2 s       |
+| native 10.0.3 (the `tools/tcc803x-qemu` build) | 37.4, 38.8 s | 1.2 s       |
 
 So native is not slower than Docker (the earlier 75 s native figure was not reproduced) and a plain `emuctl`-free run is a few seconds
 faster. The guest clock equals wall time. This path is already near the floor for TCG: 4 vCPUs, no discard/dexopt stalls, no

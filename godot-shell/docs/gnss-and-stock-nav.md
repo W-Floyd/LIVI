@@ -7,12 +7,12 @@ is not yet checked on the unit or in the emulator.
 
 The GNSS module is on its own UART, not behind the micom. The micom carries the car's speed, never a position.
 
-| stage | stock (Android 4.4) | LIVI |
-|---|---|---|
-| UART | `ttyTCC3`, 115200 (`init.tcc803x.rc`: `setprop ro.kernel.android.gps ttyTCC3`; on the unit `ro.kernel.android.gps=[ttyTCC3]`) | `/dev/ttyAMA3` (mainline PL011 numbering) |
-| protocol | binary "hippo" frames (`81 .. csum 82`): 0x30 DR position, 0x31 GNSS fix, 0x32 UTC/DOP, 0x33 channels (go-hippod README, from the HAL's disassembly) | same |
-| decoder | `gps.tcc803x.so` (opens `/dev/ttyGPS0`, `hippo_parse`, formats its own NMEA for LocationManager) | `hippod` (go-hippod), `mobis-g5w-hippod.service` |
-| fan-out | the HAL, and the nav engine's own "EXTGPS" driver (below) | ptys `/run/gps0` (gpsd) and `/run/gps-livi` (livi-core), tap `/run/hippod.sock`; `-speed-tap /run/micomd.sock` puts the micom's speed into RMC/VTG |
+| stage    | stock (Android 4.4)                                                                                                                                  | LIVI                                                                                                                                               |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| UART     | `ttyTCC3`, 115200 (`init.tcc803x.rc`: `setprop ro.kernel.android.gps ttyTCC3`; on the unit `ro.kernel.android.gps=[ttyTCC3]`)                        | `/dev/ttyAMA3` (mainline PL011 numbering)                                                                                                          |
+| protocol | binary "hippo" frames (`81 .. csum 82`): 0x30 DR position, 0x31 GNSS fix, 0x32 UTC/DOP, 0x33 channels (go-hippod README, from the HAL's disassembly) | same                                                                                                                                               |
+| decoder  | `gps.tcc803x.so` (opens `/dev/ttyGPS0`, `hippo_parse`, formats its own NMEA for LocationManager)                                                     | `hippod` (go-hippod), `mobis-g5w-hippod.service`                                                                                                   |
+| fan-out  | the HAL, and the nav engine's own "EXTGPS" driver (below)                                                                                            | ptys `/run/gps0` (gpsd) and `/run/gps-livi` (livi-core), tap `/run/hippod.sock`; `-speed-tap /run/micomd.sock` puts the micom's speed into RMC/VTG |
 
 LIVI's consumers, all fed from those two ptys (confirmed in code):
 

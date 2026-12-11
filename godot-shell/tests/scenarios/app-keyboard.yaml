@@ -168,6 +168,13 @@ steps:
   - tap: { node: AppKeyboard/Keyboard/Keys/Done }
   - expect_client:
       app_id: org.livi.test.keys
-      lines: ["keyboard enter", "key 42 pressed", "key 30 pressed", "key 30 released", "key 42 released", "key 28 pressed"]
+      lines: [
+        "keyboard enter",
+        "key 42 pressed",
+        "key 30 pressed",
+        "key 30 released",
+        "key 42 released",
+        "key 28 pressed",
+      ]
   - wait: { frames: 30 }
   - expect_node: { path: KeysButton, visible: true }

@@ -94,9 +94,9 @@ synth/icon:
 synth/button:
   day:
     selector:
-      - state: {pressed: true}
+      - state: { pressed: true }
         image: synth/btn_push
-      - state: {enabled: false}
+      - state: { enabled: false }
         image: synth/btn_dis
       - state: {}
         image: synth/btn_nor

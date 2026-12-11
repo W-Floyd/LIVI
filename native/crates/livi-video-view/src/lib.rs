@@ -11,10 +11,10 @@ mod screens;
 #[cfg(any(ui_video, in_process))]
 mod server;
 
-#[cfg(in_process)]
-pub use screens::{View, camera, create, play, remove};
 #[cfg(target_os = "macos")]
 pub use screens::{Area, Plane, drawn, set_area};
+#[cfg(in_process)]
+pub use screens::{View, camera, create, play, remove};
 
 #[cfg(ui_video)]
 pub fn serve(control: &std::path::Path, planes: &std::path::Path) -> std::io::Result<()> {

@@ -9,7 +9,20 @@ fixtures:
 theme: { theme_name: instrument, appearance: night, reduced_motion: true }
 steps:
   - set: { core: { telemetry: { climate: {} } } }
-  - set: { core: { telemetry: { charging: false, chargePortOpen: false, doorDriverOpen: true, trunkOpen: true, auxBatteryPct: 24, climatePowerW: 1400, batteryHeaterW: 2100, climate: { source: car, fanLevel: 2, on: true } } } }
+  - set: {
+      core: {
+        telemetry: {
+          charging: false,
+          chargePortOpen: false,
+          doorDriverOpen: true,
+          trunkOpen: true,
+          auxBatteryPct: 24,
+          climatePowerW: 1400,
+          batteryHeaterW: 2100,
+          climate: { source: car, fanLevel: 2, on: true },
+        },
+      },
+    }
   - page: ev_live
   - expect_node: { path: EvLive/TitleBar/Back, visible: "false" }
   - gdscript: &row |
@@ -56,7 +69,17 @@ steps:
   # off, at small and large text, every bar edge and both drive sides, beside the rail; with the
   # car's live schedules (2026-11-12) and a V2L limit.
   - set: { core: { telemetry: { departure1: {}, departure2: {} } } }
-  - set: { core: { telemetry: { departure1: { on: false, hour: 12, minute: 0, days: [false, false, false, false, false, false, false] }, departure2: { on: false, hour: 12, minute: 0, days: [false, false, false, false, false, false, false] }, scheduledChargingMode: "off", scheduledClimate: false, v2lDischargeLimitPct: 20 } } }
+  - set: {
+      core: {
+        telemetry: {
+          departure1: { on: false, hour: 12, minute: 0, days: [false, false, false, false, false, false, false] },
+          departure2: { on: false, hour: 12, minute: 0, days: [false, false, false, false, false, false, false] },
+          scheduledChargingMode: "off",
+          scheduledClimate: false,
+          v2lDischargeLimitPct: 20,
+        },
+      },
+    }
   - gdscript: |
       for ts in [1.0, 1.4]:
           for pos in ["top", "bottom", "left", "right", "off"]:

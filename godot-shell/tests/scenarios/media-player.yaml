@@ -18,7 +18,13 @@ fixtures:
     - { role: app, app_id: livi-video-main, pattern: grid, size: 1920x1080, buffer: nv12, video: true }
 theme: { theme_name: calm, appearance: day, reduced_motion: true }
 steps:
-  - set: { core: { config: { projectionWidth: 1920, projectionHeight: 720 }, dab: { receiver: null }, nowPlaying: { title: A Remarkably Long Song Title That Goes On, artist: The Extraordinarily Named Ensemble } } }
+  - set: {
+      core: {
+        config: { projectionWidth: 1920, projectionHeight: 720 },
+        dab: { receiver: null },
+        nowPlaying: { title: A Remarkably Long Song Title That Goes On, artist: The Extraordinarily Named Ensemble },
+      },
+    }
   - wait: { window: livi-video-main }
   - gdscript: &art |
       var np = shell.now_playing
@@ -168,7 +174,11 @@ steps:
   - theme: { home_phone: true }
   - wait: { frames: 4 }
   - screenshot: media-player-phone
-  - set: { core: { nowPlaying: { title: A Remarkably Long Song Title That Goes On, artist: The Extraordinarily Named Ensemble } } }
+  - set: {
+      core: {
+        nowPlaying: { title: A Remarkably Long Song Title That Goes On, artist: The Extraordinarily Named Ensemble },
+      },
+    }
   - theme: { home_split: 0.62 }
   - wait: { frames: 4 }
   - screenshot: media-player-tight
@@ -321,7 +331,11 @@ steps:
   # with a refit between press and release (the unit's telemetry refits several times a second);
   # a tap on the card's text opens Media.
   # Playing without a cover: the placeholder where the cover goes.
-  - set: { core: { nowPlaying: { title: A Remarkably Long Song Title That Goes On, artist: The Extraordinarily Named Ensemble } } }
+  - set: {
+      core: {
+        nowPlaying: { title: A Remarkably Long Song Title That Goes On, artist: The Extraordinarily Named Ensemble },
+      },
+    }
   - gdscript: *rows
   - gdscript: |
       var looks := [

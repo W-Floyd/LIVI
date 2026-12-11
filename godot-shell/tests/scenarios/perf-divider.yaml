@@ -14,7 +14,13 @@ fixtures:
     - { role: app, app_id: livi-video-main, pattern: grid, size: 1920x1080, buffer: nv12, video: true }
 theme: { theme_name: calm, appearance: day, reduced_motion: true }
 steps:
-  - set: { core: { config: { projectionWidth: 1920, projectionHeight: 720 }, dab: { receiver: null }, nowPlaying: { title: A Remarkably Long Song Title That Goes On, artist: The Extraordinarily Named Ensemble } } }
+  - set: {
+      core: {
+        config: { projectionWidth: 1920, projectionHeight: 720 },
+        dab: { receiver: null },
+        nowPlaying: { title: A Remarkably Long Song Title That Goes On, artist: The Extraordinarily Named Ensemble },
+      },
+    }
   - wait: { window: livi-video-main }
   - wait: { frames: 4 }
   # Past the spare keyboard's build, two seconds in, which is not the drag's.

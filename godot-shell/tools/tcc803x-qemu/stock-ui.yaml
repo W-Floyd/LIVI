@@ -8,14 +8,17 @@
 # checked). A transition's do: is a list of {tap: [x, y]}, {tap_id: name}, {key: BACK|HOME|<code>},
 # {shell: "..."} and {wait: seconds}.
 
-start: home   # what the snapshot shows (README "Stock UI flows")
+start: home # what the snapshot shows (README "Stock UI flows")
 
 states:
   # Parked, IGN on, nothing scheduled: the values stock's EV settings show, by the variant's names.
   parked:
-    still: 30s   # with MICOM_CAPTURE: the capture's state at 30 s, then the scenario over it
+    still: 30s # with MICOM_CAPTURE: the capture's state at 30 s, then the scenario over it
     scenario:
-      - { msg: "Boot record (full)", set: { ACC: true, IGN1: true, IGN3: true, "CAN DB generation": 2, "Driving regulation": false } }
+      - {
+          msg: "Boot record (full)",
+          set: { ACC: true, IGN1: true, IGN3: true, "CAN DB generation": 2, "Driving regulation": false },
+        }
       - { msg: "VCU ready", set: { "VCU ready": true } }
       - { msg: "Charge limit, AC", set: { "Charge limit, AC": 80 } }
       - { msg: "Charge limit, DC", set: { "Charge limit, DC": 90 } }
@@ -33,12 +36,26 @@ states:
     still: 30s
     gps: { point: "33.6846,-117.8265" }
     scenario:
-      - { msg: "Boot record (full)", set: { ACC: true, IGN1: true, IGN3: true, "CAN DB generation": 2, "Driving regulation": false } }
+      - {
+          msg: "Boot record (full)",
+          set: { ACC: true, IGN1: true, IGN3: true, "CAN DB generation": 2, "Driving regulation": false },
+        }
       - { msg: "VCU ready", set: { "VCU ready": true } }
       - { msg: "Regulation inputs", set: { "In P": true, "Parking brake lever": true, "EPB state": 1 } }
       - { frame: "ff 01 8a 01 81 03 00 02 00 f5" }
-      - { msg: "Departure timers", set: { "Departure 1 hour": 7, "Departure 1 minute bits": 3, "Departure 2 hour": 31, "Departure 2 minute bits": 7 } }
-      - { msg: "Departure days", set: { "Departure 1 Monday": 1, "Departure 1 Wednesday": 1, "Departure 1 enabled": 1 } }
+      - {
+          msg: "Departure timers",
+          set: {
+            "Departure 1 hour": 7,
+            "Departure 1 minute bits": 3,
+            "Departure 2 hour": 31,
+            "Departure 2 minute bits": 7,
+          },
+        }
+      - {
+          msg: "Departure days",
+          set: { "Departure 1 Monday": 1, "Departure 1 Wednesday": 1, "Departure 1 enabled": 1 },
+        }
 
 screens:
   home:
@@ -58,12 +75,15 @@ screens:
   ev-settings-charge-limit:
     state: parked
     expect: { activity: "com.hkmc.daudio.app.ev3/.*EvSettingActivity", ids: [eco_evsettings_maxcharge_view_layout] }
-  ev-settings-charge-limit-dc:   # the DC limit's picker open (the check cannot tell it from closed)
+  ev-settings-charge-limit-dc: # the DC limit's picker open (the check cannot tell it from closed)
     state: parked
     expect: { activity: "com.hkmc.daudio.app.ev3/.*EvSettingActivity", ids: [eco_evsettings_maxcharge_view_layout] }
   ev-settings-ac-current:
     state: parked
-    expect: { activity: "com.hkmc.daudio.app.ev3/.*EvSettingActivity", ids: [eco_evsettings_chargingcurrent_new_view_layout] }
+    expect: {
+      activity: "com.hkmc.daudio.app.ev3/.*EvSettingActivity",
+      ids: [eco_evsettings_chargingcurrent_new_view_layout],
+    }
   ev-settings-battery-conditioning:
     state: parked
     expect: { activity: "com.hkmc.daudio.app.ev3/.*EvSettingActivity", ids: [eco_evsettings_battery_cond_checkbox] }

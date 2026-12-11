@@ -30,7 +30,10 @@ steps:
           return "moving %s by %s, locked %s" % [Drive.moving, Drive.source, Drive.locked()]
   - expect_node: { path: Projection/DriveCover, visible: "true" }
   - expect_node: { path: Projection/DriveCover/Box/Title, text: Available when parked }
-  - expect_node: { path: Projection/DriveCover/Box/Detail, text: Grid pattern keeps running and is back when the car parks. }
+  - expect_node: {
+      path: Projection/DriveCover/Box/Detail,
+      text: Grid pattern keeps running and is back when the car parks.,
+    }
   # Following the car (the default) offers no unlock.
   - expect_node: { path: Projection/DriveCover/Box/Buttons/Unlock, visible: "false" }
   - expect_node: { path: KeysButton, visible: "false" }

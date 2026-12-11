@@ -113,11 +113,11 @@ committed.
 Two pages show the car's charge, range and next charger, and a look setting chooses between
 them:
 
-| `page:` | What it is |
-|---|---|
-| `ev_main` | the pack's image page (`PackScreen`), above; needs a pack with the screen |
-| `ev_live` | the same screen drawn live by Godot, in every theme (`EvLive`) |
-| `ev` | whichever the look chooses: `ev_page: image`, `live`, or `auto` (the default) |
+| `page:`   | What it is                                                                    |
+| --------- | ----------------------------------------------------------------------------- |
+| `ev_main` | the pack's image page (`PackScreen`), above; needs a pack with the screen     |
+| `ev_live` | the same screen drawn live by Godot, in every theme (`EvLive`)                |
+| `ev`      | whichever the look chooses: `ev_page: image`, `live`, or `auto` (the default) |
 
 `auto` is the image page where the active pack has an `ev_main` screen, else the live page, so a
 built-in theme gets the live page and the EV6 pack its stock one. A theme can set `ev_page:` in
@@ -462,6 +462,7 @@ locks at once and lifts only once parked has held 1.5 s (speed alone: under 1 km
 shuffle through P does not flash the covers off. Nothing reported is parked.
 
 While it locks:
+
 - a hosted app not marked DriveSafe (nor the navigation app) is covered on the app page ("Available when parked"; the
   app keeps running and gets no touch or key) and greyed in the launcher, which says why;
   a window no launched app owns counts as not DriveSafe;
@@ -471,6 +472,7 @@ While it locks:
 
 Settings → Look → Driving, "While driving", chooses the override, kept in
 `$XDG_CONFIG_HOME/livi-shell/driving.json` (not in tests):
+
 - **Follow the car** (the default).
 - **Passenger mode**: the cover offers "A passenger is using it"; a second tap confirms ("Only a
   passenger should use the screen while the car moves") and unlocks until the car parks, or at

@@ -13,7 +13,12 @@ steps:
   - tap: { node: Projection/Window }
   - expect_client:
       app_id: org.livi.test.input
-      lines: ["pointer enter 320.0 180.0", "keyboard enter", "pointer button 272 pressed", "pointer button 272 released"]
+      lines: [
+        "pointer enter 320.0 180.0",
+        "keyboard enter",
+        "pointer button 272 pressed",
+        "pointer button 272 released",
+      ]
   - tap: { node: Projection/Window, with: touch }
   - expect_client:
       app_id: org.livi.test.input

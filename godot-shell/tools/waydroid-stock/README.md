@@ -11,6 +11,7 @@ Needs the local firmware assets under `ref/` (never committed); everything deriv
     # then: wm size 1920x720; wm density 160  (inside Waydroid), relaunch
 
 What the build does:
+
 - Stubs every class the firmware defines that Waydroid lacks (`com.hkmc.*`, `com.mobis.*`, `com.broadcom.bt.*`, `android.dipo.*`,
   `android.widget.Dropdown`, ...): signatures and constants kept, bodies return defaults, interface returns are dynamic proxies.
   Layout tags are seeded from the decoded resources. `stub-values.example` shows how to pin return values (`$OUT/stub-values.txt`).
@@ -22,6 +23,7 @@ What the build does:
   The wide (1920x720) layout needs `ro.device.splitscreen=enable`, which `scripts/waydroid.sh start` adds. Re-signed with a debug key.
 
 Known not to work / caveats:
+
 - No vehicle data: every manager is a stub, so the UI shows placeholder values. Return values that gate the app need pinning
   (e.g. ignition status, else the app opens its ignition popup and finishes).
 - The Waydroid in this VM needed `ro.hardware.gralloc=default` (with `egl=mesa`) in `/var/lib/waydroid/waydroid_base.prop` and

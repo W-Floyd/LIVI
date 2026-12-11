@@ -43,7 +43,17 @@ steps:
   - screenshot: ev-live-charging
   # The car's live AC charge, 2026-11-12: micom-livi's fields from 0x8C4F 51, items 0x5b, 0x1b
   # and 0x14, the limits from 0x8C01.
-  - set: { core: { telemetry: { fuelPct: 12, chargeLimitAcPct: 100, chargeLimitDcPct: 100, chargeTimeToFullMin: 630, chargingPowerKw: 7.1 } } }
+  - set: {
+      core: {
+        telemetry: {
+          fuelPct: 12,
+          chargeLimitAcPct: 100,
+          chargeLimitDcPct: 100,
+          chargeTimeToFullMin: 630,
+          chargingPowerKw: 7.1,
+        },
+      },
+    }
   - wait: { frames: 2 }
   - expect_node: { path: EvLive/ChargeCard/Box/Big/ToFull, text: 10 h 30 min }
   - expect_node: { path: EvLive/ChargeCard/Box/Head/Title, text: Charging · 7.1 kW AC }
@@ -65,7 +75,14 @@ steps:
   - expect_node: { path: EvLive/ChargeCard/Box/Big, visible: "false" }
   - expect_node: { path: EvLive/ChargeCard/Box/When, visible: "false" }
   - set: { core: { telemetry: { offPeak: {} } } }
-  - set: { core: { telemetry: { scheduledChargingMode: off_peak_only, offPeak: { startHour: 22, startMinute: 0, endHour: 6, endMinute: 0 } } } }
+  - set: {
+      core: {
+        telemetry: {
+          scheduledChargingMode: off_peak_only,
+          offPeak: { startHour: 22, startMinute: 0, endHour: 6, endMinute: 0 },
+        },
+      },
+    }
   - wait: { frames: 2 }
   - expect_node: { path: EvLive/ChargeCard/Box/Head/Title, text: Waiting for off-peak }
   - expect_node: { path: EvLive/ChargeCard/Box/When, text: Starts at 22:00 }
@@ -73,7 +90,18 @@ steps:
   - wait: { frames: 2 }
   - expect_node: { path: EvLive/ChargeCard/Box/Head/Title, text: Charged }
   - expect_node: { path: EvLive/ChargeCard/Box/When, visible: "false" }
-  - set: { core: { telemetry: { fuelPct: 46, chargeLimitAcPct: 90, chargeLimitDcPct: 80, chargeTimeToFullMin: 85, scheduledChargingMode: null, offPeak: null } } }
+  - set: {
+      core: {
+        telemetry: {
+          fuelPct: 46,
+          chargeLimitAcPct: 90,
+          chargeLimitDcPct: 80,
+          chargeTimeToFullMin: 85,
+          scheduledChargingMode: null,
+          offPeak: null,
+        },
+      },
+    }
   # Unplugged, the charger ready: no card. chargerReady is the on-board charger's ready
   # (OBC_SYSRDYSTA), 1 with no plug in too.
   - set: { core: { telemetry: { chargePlugged: false } } }
@@ -89,7 +117,20 @@ steps:
   # Unplugged: no card. Doors open, a low 12 V battery, the climate (its blower, as the range's
   # name has it) and the battery heater on. A set goes leaf by leaf: the climate object first.
   - set: { core: { telemetry: { climate: {} } } }
-  - set: { core: { telemetry: { climate: { source: car, fanLevel: 2, on: true }, chargerReady: false, chargePortOpen: false, doorDriverOpen: true, trunkOpen: true, auxBatteryPct: 24, climatePowerW: 1400, batteryHeaterW: 2100 } } }
+  - set: {
+      core: {
+        telemetry: {
+          climate: { source: car, fanLevel: 2, on: true },
+          chargerReady: false,
+          chargePortOpen: false,
+          doorDriverOpen: true,
+          trunkOpen: true,
+          auxBatteryPct: 24,
+          climatePowerW: 1400,
+          batteryHeaterW: 2100,
+        },
+      },
+    }
   - wait: { frames: 2 }
   - expect_node: { path: EvLive/ChargeCard, visible: "false" }
   - expect_node: { path: EvLive/CarStatus/Row0/Body/Open, text: Driver's door and trunk open }
@@ -130,7 +171,26 @@ steps:
   - expect_node: { path: EvLive/CarStatus/Row0/Body/Open, text: 4 open }
   - expect_node: { path: EvLive/CarStatus/Row0/Port/Label, text: Charge port open }
   # Charging again, at night: the card.
-  - set: { core: { telemetry: { doorDriverOpen: false, trunkOpen: false, doorPassengerOpen: false, hoodOpen: false, charging: true, chargePlugged: true, chargingPowerKw: 7.2, chargeType: ac, chargerReady: true, chargePortOpen: true, climatePowerW: 0, batteryHeaterW: 0, auxBatteryPct: 88, climate: { fanLevel: 0, on: false } } } }
+  - set: {
+      core: {
+        telemetry: {
+          doorDriverOpen: false,
+          trunkOpen: false,
+          doorPassengerOpen: false,
+          hoodOpen: false,
+          charging: true,
+          chargePlugged: true,
+          chargingPowerKw: 7.2,
+          chargeType: ac,
+          chargerReady: true,
+          chargePortOpen: true,
+          climatePowerW: 0,
+          batteryHeaterW: 0,
+          auxBatteryPct: 88,
+          climate: { fanLevel: 0, on: false },
+        },
+      },
+    }
   - theme: { hand: lhd }
   - wait: { frames: 2 }
   - gdscript: *apart
@@ -140,7 +200,20 @@ steps:
   - gdscript: *apart
   - theme: { text_scale: 1.0 }
   # Nothing reported: neither shows (the drive fixtures' pages are unchanged).
-  - set: { core: { telemetry: { charging: null, chargePlugged: null, chargingPowerKw: null, chargerReady: null, chargePortOpen: null, auxBatteryPct: null, climatePowerW: null, batteryHeaterW: null } } }
+  - set: {
+      core: {
+        telemetry: {
+          charging: null,
+          chargePlugged: null,
+          chargingPowerKw: null,
+          chargerReady: null,
+          chargePortOpen: null,
+          auxBatteryPct: null,
+          climatePowerW: null,
+          batteryHeaterW: null,
+        },
+      },
+    }
   - wait: { frames: 2 }
   - expect_node: { path: EvLive/ChargeCard, visible: "false" }
   - expect_node: { path: EvLive/CarStatus, visible: "false" }
@@ -159,6 +232,8 @@ steps:
       if l.get_theme_color("font_color") != ThemeManager.c.warn:
           return "why the car would not condition is not in the warning color"
   - gdscript: *apart
-  - set: { core: { telemetry: { batteryConditioning: null, batteryConditioningMode: null, batteryConditioningError: null } } }
+  - set: {
+      core: { telemetry: { batteryConditioning: null, batteryConditioningMode: null, batteryConditioningError: null } },
+    }
   - wait: { frames: 2 }
   - expect_node: { path: EvLive/CarStatus, visible: "false" }

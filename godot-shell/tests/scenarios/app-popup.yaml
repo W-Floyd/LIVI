@@ -37,18 +37,27 @@ steps:
   - gdscript: shell.bring_forward(Wayland.find_window("org.livi.test.popup"))
   - page: app
   - tap: { node: Projection/Window, with: touch }
-  - expect_client: { app_id: org.livi.test.popup, lines: ["touch down 0 320.0 180.0", "popup configure 321 181 160 96"] }
+  - expect_client: {
+      app_id: org.livi.test.popup,
+      lines: ["touch down 0 320.0 180.0", "popup configure 321 181 160 96"],
+    }
   - gdscript: return await runner.get_meta("check").call("org.livi.test.popup", true)
   - screenshot: { name: app-popup, compare: false }
   - page: home
   - expect_client: { app_id: org.livi.test.popup, lines: ["popup configure 321 181 160 96", "popup done"] }
   - page: app
   - tap: { node: Projection/Window, with: touch }
-  - expect_client: { app_id: org.livi.test.popup, lines: ["popup done", "touch down 0 320.0 180.0", "popup configure 321 181 160 96"] }
+  - expect_client: {
+      app_id: org.livi.test.popup,
+      lines: ["popup done", "touch down 0 320.0 180.0", "popup configure 321 181 160 96"],
+    }
   - gdscript: return await runner.get_meta("check").call("org.livi.test.popup", true)
   # The window's centre is just outside the menu.
   - tap: { node: Projection/Window, with: touch }
-  - expect_client: { app_id: org.livi.test.popup, lines: ["popup done", "touch down 0 320.0 180.0", "popup configure 321 181 160 96", "popup done"] }
+  - expect_client: {
+      app_id: org.livi.test.popup,
+      lines: ["popup done", "touch down 0 320.0 180.0", "popup configure 321 181 160 96", "popup done"],
+    }
   - gdscript: |
       var bad = await runner.get_meta("check").call("org.livi.test.popup", false)
       if bad != "":
@@ -60,7 +69,10 @@ steps:
   - gdscript: shell.bring_forward(Wayland.find_window("org.livi.test.popupdma"))
   - wait: { frames: 2 }
   - tap: { node: Projection/Window, with: touch }
-  - expect_client: { app_id: org.livi.test.popupdma, lines: ["touch down 0 320.0 180.0", "popup configure 321 181 160 96"] }
+  - expect_client: {
+      app_id: org.livi.test.popupdma,
+      lines: ["touch down 0 320.0 180.0", "popup configure 321 181 160 96"],
+    }
   - gdscript: return await runner.get_meta("check").call("org.livi.test.popupdma", true)
   - screenshot: { name: app-popup-dmabuf, compare: false }
   - tap: { node: Projection/Window, with: touch }

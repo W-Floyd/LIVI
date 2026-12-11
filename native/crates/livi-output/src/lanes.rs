@@ -61,8 +61,14 @@ impl<S: Speaker> Lanes<S> {
         self.muted.store(muted, Ordering::Relaxed);
         for lane in map.values() {
             if let Some(out) = &lane.out {
-                out.get()
-                    .set_volume(if muted { 0.0 } else { lane.level.unwrap_or(1.0) }, 0);
+                out.get().set_volume(
+                    if muted {
+                        0.0
+                    } else {
+                        lane.level.unwrap_or(1.0)
+                    },
+                    0,
+                );
             }
         }
     }

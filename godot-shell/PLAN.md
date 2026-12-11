@@ -106,6 +106,7 @@ What the shell needs beyond them lives in its theme files until the core takes
 them over.
 
 **Layers**, each overriding the one before:
+
 1. The shell's built-in default.
 2. The car theme: branding, the car's 3D model, the panel, the default
    handedness.
@@ -121,6 +122,7 @@ shaders, the compositor's backdrop). It emits `changed` when the result
 changes.
 
 **What a theme covers:**
+
 - **Colors:** semantic tokens (surface, on-surface, accent, warning,
   critical, charging, and so on), each with a day and a night value. LIVI's
   palette fills the accent tokens.
@@ -159,7 +161,7 @@ changes.
     grain;
   - `glass`, which is frosted plus an edge highlight and a slight refraction
     and lensing at the edges, in the "liquid glass" style.
-  How it's done:
+    How it's done:
   - It's a shader on a `BackBufferCopy`, sampling the screen texture's
     mipmaps. That's cheap and works in the GLES3 compatibility renderer.
   - Anything already in the scene can be blurred behind a panel: the
@@ -190,6 +192,7 @@ changes.
   status never shown by color alone (always an icon or text as well).
 
 **Tests:**
+
 - A scenario's `theme:` key picks the variant it renders under:
   `{ name, hand, appearance, text_scale, contrast, reduced_motion, dpi }`.
   `appearance` moves under it, and `dpi` goes with the scenario's
@@ -212,23 +215,24 @@ changes.
 with its source in `docs/car-ux.md`. Components take these as parameters,
 so a rule can change without a component changing.
 
-| Rule | Default | Source |
-|---|---|---|
-| Touch target | 10 × 10 mm | Euro NCAP 2026 |
-| Gap between targets | 4 mm | Euro NCAP 2026 |
-| Character height | 20′ arc (16′ floor) | ISO 15008, secondary |
-| Text and icon contrast | 4.5:1; 5:1 at night | Android Auto; ISO 15008 |
-| Response to a touch | ≤ 250 ms; busy shown after 2 s | NHTSA, Alliance |
-| Characters at once while driving | ≤ 30 | JAMA |
-| List rows while driving | ≤ 12 | CarPlay |
-| Task depth | ≤ 2 steps from home for car functions; ≤ 5 for others | Euro NCAP; Android Auto, CarPlay |
-| Driving | not in Park | NHTSA |
-| Locked while driving | video, auto-scrolling text, text entry, reading web or messages, non-driving images | NHTSA, ESoP, JAMA |
-| Viewing distance | 750 mm (to be measured in the EV6) | assumption |
+| Rule                             | Default                                                                             | Source                           |
+| -------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------- |
+| Touch target                     | 10 × 10 mm                                                                          | Euro NCAP 2026                   |
+| Gap between targets              | 4 mm                                                                                | Euro NCAP 2026                   |
+| Character height                 | 20′ arc (16′ floor)                                                                 | ISO 15008, secondary             |
+| Text and icon contrast           | 4.5:1; 5:1 at night                                                                 | Android Auto; ISO 15008          |
+| Response to a touch              | ≤ 250 ms; busy shown after 2 s                                                      | NHTSA, Alliance                  |
+| Characters at once while driving | ≤ 30                                                                                | JAMA                             |
+| List rows while driving          | ≤ 12                                                                                | CarPlay                          |
+| Task depth                       | ≤ 2 steps from home for car functions; ≤ 5 for others                               | Euro NCAP; Android Auto, CarPlay |
+| Driving                          | not in Park                                                                         | NHTSA                            |
+| Locked while driving             | video, auto-scrolling text, text entry, reading web or messages, non-driving images | NHTSA, ESoP, JAMA                |
+| Viewing distance                 | 750 mm (to be measured in the EV6)                                                  | assumption                       |
 
 **Charts** are components too, drawn by a Godot `Control` (`_draw`), with
 history kept and downsampled in the extension (telemetry has no history of
 its own):
+
 - A sparkline (one series beside its value, no axes) may show while driving.
 - Charts with axes, such as the charge curve from the car config's
   `evChargeCurve`, show when parked, with a one-line summary while driving.
@@ -244,6 +248,7 @@ are in `docs/car-ux.md`.
 
 **Reversing camera** (FMVSS 111 in the US, UN R158 in the EU; both are
 law):
+
 - When the car goes into reverse (`reverse` or `gear` from the core's
   telemetry), the camera takes the whole panel within 2.0 s. It comes from
   LIVI's `camera` video plane, which `livi-compositor` already ranks above
@@ -260,6 +265,7 @@ law):
 
 **Always within reach** (Euro NCAP 2026; a rating, not law, but the
 benchmark for any car):
+
 - Volume and mute are always-visible touch controls, grouped together, on
   every page and over the projection. The steering-wheel keys reach them too
   (`Input::Key`).
@@ -273,6 +279,7 @@ benchmark for any car):
 
 **What a screen visible to the driver may show** (California VC 27602, UK
 reg 109, Australia ADR 42 and road rule 299, Japan art. 71; all law):
+
 - While driving, nothing outside vehicle information, navigation and
   maps, the road around the car, and route guidance shows on the driver's
   screen: no video, no auto-scrolling text, no reading, no non-driving
@@ -287,16 +294,19 @@ reg 109, Australia ADR 42 and road rule 299, Japan art. 71; all law):
   region profile only decides how far they go.
 
 **Brightness** (FMVSS 101 S5.3.4; law in the US, on the vehicle):
+
 - The panel has at least two brightness levels at night, through the core's
   `displayBrightness` and automatic brightness, and a way to turn it off
   (screen off, with a touch to wake it).
 - The night palette is not a substitute for dimming.
 
 **Responsiveness** (NHTSA, the Alliance):
+
 - Every touch shows a visible response within 250 ms.
 - Anything that takes longer than 2 s shows that it's busy.
 
 **Tests:**
+
 - A scenario sets `reverse` and expects the camera plane full screen within
   2.0 s of panel time (120 frames at 60 fps). It then checks that nothing
   else is drawn over it, that the default view returns each time, and that
@@ -316,6 +326,7 @@ space on the center panel and pulls the driver's eyes away from the road
 twice. So it is part of the car's config, next to the car theme.
 
 **The vehicle config declares:**
+
 - `cluster.shows`: what the cluster already displays, as tags from a fixed
   set: `speed`, `gear`, `charge`, `range`, `clock`, `outside_temp`,
   `telltales`, `next_turn`, `now_playing`, `trip`, `efficiency`. Where LIVI
@@ -351,12 +362,14 @@ packs.
 **Where a pack comes from (the G5W):** stock Android 4.4 still boots first, so its
 `/system` is on the unit: Mobis's launcher and system APKs, `framework-res`, `/system/fonts`.
 `tools/import-vendor` (to write):
+
 - takes a copy of those files from the owner's unit;
 - decodes the APK resources (colors, dimensions, styles, drawables including 9-patches, fonts);
 - writes a pack: a `theme.yaml`, plus the assets it refers to;
 - maps the shell's icon names to the vendor's drawables, and lists what it couldn't map.
 
 **What a pack can set, beyond a normal theme:**
+
 - **Skins from images:** 9-patch and bitmap backgrounds for components and their states,
   as `StyleBoxTexture` and `TextureButton` states, instead of drawn boxes.
 - **Exact layout:** absolute rectangles per page and component, taken from the stock screens.
@@ -370,6 +383,7 @@ packs.
   through the normal token path, so they don't look foreign.
 
 **How close it is, measured:**
+
 - The pack carries reference screenshots of the stock UI. On the G5W they're taken with
   `screencap` from stock Android, at the same 1920 × 720, so it can be pixel for pixel.
 - A `compare_reference` scenario step renders the matching shell page and reports the share
@@ -381,6 +395,7 @@ packs.
 
 **Worked example: the EV6's "Electric vehicle" screen.** Matching it shows what a pack needs
 beyond colors and fonts.
+
 - **Header:** back, home and menu on the left; time and date; title; a profile icon on the
   right. That's a vendor header component with the vendor's icons and font.
 - **Car:** the car in perspective, with a battery badge at the charge level. It needs the
@@ -398,12 +413,13 @@ beyond colors and fonts.
   - range with climate off, as well as on;
   - the car's departure schedule, scheduled charging and target temperature;
   - V2L state.
-  These come from the car (micom-livi) into the core's telemetry, each a task for the
-  core, not the shell. Until then, the tiles show what is known and say what isn't.
+    These come from the car (micom-livi) into the core's telemetry, each a task for the
+    core, not the shell. Until then, the tiles show what is known and say what isn't.
 - **Reference:** the stock screen captured on the unit, compared with `compare_reference`,
   masking the clock and the live values.
 
 **Rules still hold:**
+
 - A pack may relax the rule table (stock targets are sometimes smaller than 10 mm) only with
   an explicit `rules_override`. The report lists every place it does, with the size it uses.
 - The legal constraints are never overridable: the driving lockouts, the reversing camera,
@@ -418,6 +434,7 @@ It's the same UI with the same rules, drawn another way.
 
 **Components are logic plus a skin.** From milestone 4 every standard
 component is split:
+
 - **Logic:** state, actions to the core, and its hit areas. These are plain
   `Control`s, laid out in panel pixels from the rule table. They take all
   input and are what the tests and the touch-target checks measure.
@@ -430,6 +447,7 @@ So a 3D theme can't move a touch target, shrink a hit area or change a
 flow. It changes only pixels.
 
 **How a 3D skin is drawn:**
+
 - One 3D scene per display, behind and around the 2D layer. Its camera is
   set so the panel plane maps 1:1 to panel pixels: orthographic, or a
   perspective camera within a small field of view, with the plane at the
@@ -455,6 +473,7 @@ with per-object light limits. It has no SDFGI, SSR or SSAO, so scene themes
 use baked lighting, reflection probes and lightmaps where they need depth.
 
 **Cost and fallback:**
+
 - A scene theme declares a budget (draw calls, triangles, texture memory,
   lights), and `cargo test` checks its assets against it.
 - Quality profiles decide what runs: normal maps, shadows, the
@@ -464,12 +483,14 @@ use baked lighting, reflection probes and lightmaps where they need depth.
 
 **Checks:** with a 3D skin, the rules are checked on what is rendered, not
 on tokens:
+
 - contrast is sampled from the frame's pixels around each label;
 - legibility is checked on the drawn text's size;
 - touch targets still come from the logic layer, so they hold whatever
   the skin does.
 
 **Tests:**
+
 - Goldens for each scene theme at the key pages, under `vm`.
 - `measure` runs under each quality profile and fails over its budget.
 - A scenario switches 3D and 2D skins at run time and checks that no
@@ -482,6 +503,7 @@ page looks like; a quality profile says how much the GPU may spend drawing
 it. The Mali-G51 has a different budget from llvmpipe or a desktop.
 
 **What a profile sets:**
+
 - Materials: whether `frosted` and `glass` may blur, the blur's mip level,
   and how often a still backdrop is blurred again. Off means the solid
   fallback.
@@ -519,6 +541,7 @@ profile, and it steps back up after a quiet period. It never changes inside
 an animation, and it logs each change.
 
 **Tests:**
+
 - `measure` steps run under a named profile (`SHELL_PERF_PROFILE` selects
   both the profile and its limits).
 - On the unit, every profile's numbers are recorded, so a setting's cost is
@@ -533,6 +556,7 @@ treats its own pages (home, maps, stats, LIVI's settings) as entries in the
 same launcher.
 
 **Discovery:**
+
 - Apps are found from XDG desktop entries in `XDG_DATA_DIRS`, which includes
   Flatpak's exports.
 - `NoDisplay`, `Hidden`, `OnlyShowIn` and `NotShowIn` are honored. The shell
@@ -548,6 +572,7 @@ same launcher.
   `X-LIVI-Wayland=false`, or is found to be X11-only by its first launch.
 
 **Icons:**
+
 - Icons are looked up by the freedesktop icon theme rules: inherited
   themes, sizes and scales, then `hicolor`, then the pixmaps folder. The
   shell's theme picks which icon theme is used.
@@ -557,6 +582,7 @@ same launcher.
 
 **Launching** (in Rust, not `OS.create_process`, so the shell owns every
 child it starts):
+
 - `Exec` is run with its field codes stripped or filled, in the entry's
   `Path`, with `WAYLAND_DISPLAY` set to the shell's socket.
   `DBusActivatable` apps are started over D-Bus.
@@ -573,6 +599,7 @@ child it starts):
 - Each app's stdout and stderr go to a per-app log.
 
 **Scale:**
+
 - Each launched app has a scale, so desktop apps are legible on the panel.
   The default makes a logical pixel subtend CSS's reference pixel (1/96 in at
   28 in) from `view_mm`: `px_per_mm × 25.4 / 96 × view_mm / 711.2`, to the
@@ -592,6 +619,7 @@ child it starts):
   protocol's scale rather than stand in for it.
 
 **Lifecycle:**
+
 - One instance per app by default. Launching an app that is running
   brings its window forward.
 - Closing an app sends `xdg_toplevel.close`, then SIGTERM, then SIGKILL,
@@ -605,6 +633,7 @@ child it starts):
   side-panel gesture.
 
 **While driving:**
+
 - Apps not marked `DriveSafe` are limited while driving. Driving means not in
   Park, from the core's telemetry (`gear`, or `reverse`), as NHTSA defines
   it; a car stopped at a light is still driving. Where the gear is unknown,
@@ -615,6 +644,7 @@ child it starts):
   default.
 
 **Arrangement:**
+
 - A paged grid of icons, with favorites pinned to the home page or the
   side panel. The order, folders and hidden apps are kept per driver profile.
 - The grid's sizes come from the theme and the display's DPI, and its
@@ -622,6 +652,7 @@ child it starts):
 - Search waits for the on-screen keyboard (see "Open questions").
 
 **Tests:**
+
 - A fixture data dir (`tests/fixtures/apps/`) is set as `XDG_DATA_DIRS`. It
   holds desktop entries for test clients, an icon theme with inheritance
   and missing sizes, an X11-only entry, a hidden entry and a `DriveSafe`
@@ -647,6 +678,7 @@ on pmOS are GTK or Qt and run on Wayland natively.
 **How:** smithay's `xwayland` feature starts Alpine's `Xwayland`, and its
 `X11Wm` is the X11 window manager (smithay's `anvil` compositor is the
 reference).
+
 - An X11 window arrives as a `wl_surface` from Xwayland. It takes the same
   texture path and the same `wl_seat` as any other client, so input and
   rendering need nothing new.
@@ -672,6 +704,7 @@ by the `vm` and `desktop` profiles and off in `low`. Whether `unit` allows
 it is decided by its memory on the unit.
 
 **Tests:**
+
 - A scenario launches an X11 test client (`xeyes`, or our test client built
   for X11). It waits for the window by `WM_CLASS`, then takes a screenshot,
   taps the window and checks the input arrives.
@@ -800,6 +833,7 @@ Regression tests and screenshots come from the same scenarios, written in YAML
 and run headless, in the VM and in CI. No test needs a phone, a car or a GPU.
 
 **Layers:**
+
 - **Rust unit tests** (`cargo test`) for the extension's logic: the control
   protocol, `VideoCfg` layout maths, touch mapping to `Input::Pointer`'s 0–1
   coordinates, and the core client's state handling. Table-driven, like the
@@ -823,6 +857,7 @@ and run headless, in the VM and in CI. No test needs a phone, a car or a GPU.
   not pixels.
 
 **Determinism:**
+
 - **The fake core:** an in-process stand-in for `livi-core` that speaks
   `livi-core-proto`. It replays fixture state (telemetry, `/navigation`
   including `chargingStop` and `precondition`, settings) and records every
@@ -844,22 +879,22 @@ and run headless, in the VM and in CI. No test needs a phone, a car or a GPU.
 ```yaml
 name: split-precondition
 viewport: { width: 1920, height: 720 }
-theme: { appearance: night, hand: rhd }   # see "Theming"; appearance: day | night | auto
+theme: { appearance: night, hand: rhd } # see "Theming"; appearance: day | night | auto
 fixtures:
-  core: fixtures/driving-to-charger.json   # telemetry, navigation, chargingStop
+  core: fixtures/driving-to-charger.json # telemetry, navigation, chargingStop
   clients:
     - { role: projection, tag: aa-main, pattern: grid }
     - { role: app, app_id: org.godot.maps, pattern: bars }
 steps:
-  - layout: split                         # full | split | apps
+  - layout: split # full | split | apps
   - wait: { frames: 30 }
-  - screenshot: split-idle                # golden: goldens/split-idle.webp
-  - tap: { node: SidePanel/Precondition }  # or { x: 1700, y: 420 }
+  - screenshot: split-idle # golden: goldens/split-idle.webp
+  - tap: { node: SidePanel/Precondition } # or { x: 1700, y: 420 }
   - expect_action: { PreconditionBattery: { on: true } }
   - set: { core: { telemetry: { batteryConditioning: true } } }
   - wait: { frames: 10 }
   - screenshot: split-conditioning
-  - tap: { x: 640, y: 360 }               # on the projection
+  - tap: { x: 640, y: 360 } # on the projection
   - expect_input: { pointer: { screen: main, x: 0.5, y: 0.5, phase: down } }
 ```
 
@@ -880,6 +915,7 @@ steps:
 - Coordinates are the panel's, the same as touch on the unit.
 
 **Runner:**
+
 - `godot-shell --test tests/scenarios/` runs every scenario, or one by name.
 - It compares each screenshot with its golden, per pixel with a tolerance and
   a maximum differing area, or with a mask for regions that may vary.
@@ -895,6 +931,7 @@ steps:
   viewport, with taps marked and a pause after each step.
 
 **Where it runs:**
+
 - In the VM, under its GNOME session or a headless compositor (`weston
   --backend=headless`, or the shell's own compositor with no output).
 - In CI in a Linux container: the same, with llvmpipe and no display.

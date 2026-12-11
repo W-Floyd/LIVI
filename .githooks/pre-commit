@@ -23,6 +23,32 @@ if [ -n "$(git diff --cached --name-only -- 'native/Cargo.toml' 'native/**/Cargo
   git add "$root/native/Cargo.lock"
 fi
 
+docs=$(git diff --cached --name-only --diff-filter=ACMR -- ':!native/vendor' ':!*.rs')
+if [ -n "$docs" ]; then
+  if command -v dprint >/dev/null; then
+    fix=""
+    check=""
+    for f in $docs; do
+      if git diff --quiet -- "$f"; then
+        fix="$fix $f"
+      else
+        check="$check $f"
+      fi
+    done
+    cd "$root"
+    if [ -n "$fix" ]; then
+      dprint fmt --allow-no-files -L warn $fix
+      git add $fix
+    fi
+    if [ -n "$check" ] && ! dprint check --allow-no-files -L warn $check; then
+      echo "dprint: these files also have unstaged changes, run dprint fmt and stage again." >&2
+      exit 1
+    fi
+  else
+    echo "dprint: not installed, so markdown, JSON and YAML go unformatted (CI checks them)." >&2
+  fi
+fi
+
 staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.rs')
 [ -z "$staged" ] && exit 0
 

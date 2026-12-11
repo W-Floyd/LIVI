@@ -91,7 +91,8 @@ mod tests {
     #[test]
     fn the_narrowest_grant_runs_it() {
         let h = Path::new("/r/driver/livi-helperd");
-        let cases: [(Power, bool, Option<&Path>, Option<&[&str]>); 5] = [
+        type Case<'a> = (Power, bool, Option<&'a Path>, Option<&'a [&'a str]>);
+        let cases: [Case; 5] = [
             (
                 Power::Reboot,
                 true,

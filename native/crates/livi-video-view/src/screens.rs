@@ -105,6 +105,7 @@ pub struct Area {
 }
 
 /// A plane being drawn, for a UI that shows it as a window of its own.
+#[cfg(target_os = "macos")]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plane {
     pub id: u32,
@@ -392,6 +393,7 @@ pub fn set_window(screen: &str, window: usize) {
 }
 
 /// `None` gives the screen's planes its whole window again, as without a call.
+#[cfg(target_os = "macos")]
 pub fn set_area(screen: &str, area: Option<Area>) {
     on_main(|| {
         let mut s = screens();
@@ -407,6 +409,7 @@ pub fn set_area(screen: &str, area: Option<Area>) {
     });
 }
 
+#[cfg(target_os = "macos")]
 pub fn drawn() -> Vec<Plane> {
     let s = screens();
     let mut planes: Vec<Plane> = s
@@ -416,7 +419,11 @@ pub fn drawn() -> Vec<Plane> {
             id,
             tag: d.tag.clone(),
             screen: d.screen,
-            region: s.placements.get(&d.tag).map(|p| p.region).unwrap_or_default(),
+            region: s
+                .placements
+                .get(&d.tag)
+                .map(|p| p.region)
+                .unwrap_or_default(),
         })
         .collect();
     planes.sort_by_key(|p| p.id);

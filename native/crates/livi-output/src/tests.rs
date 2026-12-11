@@ -1965,7 +1965,8 @@ fn a_new_output_gives_the_stream_a_new_pipeline_at_its_level() {
 fn every_stream_keeps_the_backlog_bounds_last_told() {
     let bounds = |max: u32, target: u32| [max.to_le_bytes(), target.to_le_bytes()].concat();
     // (case, bounds sent before the stream opens, after it, what its pipelines hold)
-    let cases: [(&str, Vec<Vec<u8>>, Vec<Vec<u8>>, Option<(u32, u32)>); 5] = [
+    type Case = (&'static str, Vec<Vec<u8>>, Vec<Vec<u8>>, Option<(u32, u32)>);
+    let cases: [Case; 5] = [
         ("none told", vec![], vec![], None),
         (
             "told before",

@@ -113,6 +113,7 @@
     "redlineRpm": "红线转速",
     "speedUnit": "速度单位",
     "temperatureUnit": "温度单位",
+    "syncedWithCar": "车辆",
     "carData": "车辆数据",
     "batteryCapacity": "电池容量",
     "stateOfCharge": "电量",

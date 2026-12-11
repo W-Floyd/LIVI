@@ -113,6 +113,7 @@
     "redlineRpm": "Roter Bereich ab",
     "speedUnit": "Geschwindigkeit in",
     "temperatureUnit": "Temperatur in",
+    "syncedWithCar": "Auto",
     "carData": "Fahrzeugdaten",
     "batteryCapacity": "Akkukapazität",
     "stateOfCharge": "Ladestand",

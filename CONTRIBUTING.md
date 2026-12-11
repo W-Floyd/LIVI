@@ -33,6 +33,6 @@ Please, only translate into a language you speak natively or fluently.
 
 - Target `main`, one topic per pull request.
 - Commit subjects follow `type(scope): summary`, e.g. `fix(ui): keep the window size on restart`.
-- Run `git config core.hooksPath .githooks` once. The hook formats staged Rust files and adds the license header.
+- Run `git config core.hooksPath .githooks` once. The hook formats staged Rust files and adds the license header, and formats staged markdown, JSON and YAML with [dprint](https://dprint.dev) when it is installed.
 - Before pushing, run in `native/`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`.
 - Run `dprint check` for YAML, Markdown, JSON and TOML.

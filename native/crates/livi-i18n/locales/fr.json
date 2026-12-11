@@ -113,6 +113,7 @@
     "redlineRpm": "Zone rouge",
     "speedUnit": "Unité de vitesse",
     "temperatureUnit": "Unité de température",
+    "syncedWithCar": "voiture",
     "carData": "Données du véhicule",
     "batteryCapacity": "Capacité de la batterie",
     "stateOfCharge": "Niveau de charge",

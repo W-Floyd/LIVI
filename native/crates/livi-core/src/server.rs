@@ -1283,7 +1283,8 @@ mod tests {
 
     #[tokio::test]
     async fn restart_and_reboot_are_quits_that_say_what_comes_next() {
-        let flags: [(Action, fn(&Core) -> &AtomicBool); 2] = [
+        type Flag = fn(&Core) -> &AtomicBool;
+        let flags: [(Action, Flag); 2] = [
             (Action::Restart, |c| &c.restart),
             (Action::Reboot, |c| &c.reboot),
         ];

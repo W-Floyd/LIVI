@@ -68,3 +68,13 @@ steps:
   - set: { core: { telemetry: { batteryConditioningError: null, batteryConditioningMode: null } } }
   - wait: { frames: 2 }
   - expect_node: { path: Page/Body/Side/Panel/Precondition, detail: for 30 min }
+  # Not READY: no request, and why; a running one can still be ended.
+  - set: { core: { telemetry: { vehicleReady: false } } }
+  - wait: { frames: 2 }
+  - expect_node: { path: Page/Body/Side/Panel/Precondition, disabled: true, detail: car not READY }
+  - set: { core: { precondition: { manualUntil: 1794213000 } } }
+  - wait: { frames: 2 }
+  - expect_node: { path: Page/Body/Side/Panel/Precondition, disabled: false, button_pressed: true, detail: "on" }
+  - set: { core: { precondition: { manualUntil: null }, telemetry: { vehicleReady: true } } }
+  - wait: { frames: 2 }
+  - expect_node: { path: Page/Body/Side/Panel/Precondition, disabled: false, detail: for 30 min }

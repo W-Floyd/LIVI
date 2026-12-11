@@ -1763,11 +1763,15 @@ func _bind_cards() -> void:
 	var stop = Core.get_value("/navigation/chargingStop")
 	_precondition.set_pressed_no_signal(on)
 	# Off in LIVI's settings is off for the manual request too (the core refuses it).
-	_precondition.disabled = not allowed and not on
+	# Conditioning needs the car READY: no request before, but a running one can be ended.
+	var ready = t.call("vehicleReady")
+	_precondition.disabled = (not allowed or ready == false) and not on
 	_precondition.label = "Warming battery" if on else "Precondition battery"
 	_precondition.short_label = "Warming" if on else "Precondition"
 	if on:
 		detail = "on"
+	elif ready == false:
+		detail = "car not READY"
 	elif state == "running" and stop is Dictionary:
 		_precondition.label = "Warming for charger"
 		_precondition.short_label = "Warming"

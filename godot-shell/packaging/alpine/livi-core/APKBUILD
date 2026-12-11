@@ -51,7 +51,8 @@ makedepends_host="
 	wayland-dev
 	xz-dev
 	"
-# net: cargo fetches the crates
+# net: cargo fetches the crates. !strip: abuild's strip is the build machine's, which cannot
+# read armv7; package() strips with the cross one.
 options="net !check !strip pmb:cross-native2"
 
 _target=armv7-alpine-linux-musleabihf
@@ -129,6 +130,8 @@ package() {
 	install -Dm755 "$_r"/livi-core "$_d"/resources/core/livi-core
 	install -Dm755 "$_r"/livi-helperd "$_d"/resources/driver/livi-helperd
 	install -Dm755 "$_r"/livi-output "$_d"/resources/output/livi-output
+	armv7-alpine-linux-musleabihf-strip "$_d"/resources/core/livi-core "$_d"/resources/driver/livi-helperd \
+		"$_d"/resources/output/livi-output
 	install -Dm644 "$builddir"/../LICENSE "$builddir"/../NOTICE -t "$_d"/resources/
 	# The core installs the udev rule, the wireless-projection AP unit and its sudoers from these.
 	for _t in 99-LIVI.rules.template 99-LIVI-wifi-ap.sudoers.template livi-wifi-ap.service.template; do

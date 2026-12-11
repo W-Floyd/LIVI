@@ -39,10 +39,12 @@ depends="
 makedepends_build="cmd:cargo clang-libclang godot"
 makedepends_host="godot-templates libxkbcommon-dev rust-stdlib"
 subpackages="
+	$pkgname-test:_test
 	$pkgname-openrc:openrc
 	$pkgname-systemd:systemd
 	"
-# net: cargo fetches the crates
+# net: cargo fetches the crates. !strip: abuild's strip is the build machine's, which cannot
+# read armv7; package() strips with the cross one.
 options="net !check !strip pmb:cross-native2"
 
 _target=armv7-alpine-linux-musleabihf
@@ -136,6 +138,13 @@ package() {
 	install -Dm755 "$srcdir"/livi-shell-capture.sh "$pkgdir"/usr/bin/livi-shell-capture
 	install -Dm644 "$srcdir"/livi-shell.conf "$pkgdir"/etc/livi-shell.conf
 	install -Dm644 "$builddir"/../LICENSE -t "$pkgdir"/usr/share/licenses/$pkgname/
+	armv7-alpine-linux-musleabihf-strip "$_d"/liblivi_godot_shell.so "$_d"/livi-shell-test-client
+}
+
+_test() {
+	pkgdesc="$pkgdesc (Wayland test client)"
+	depends=""
+	amove usr/lib/livi-shell/livi-shell-test-client
 }
 
 openrc() {
